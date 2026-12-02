@@ -2,7 +2,9 @@
 import express from 'express';
 import ProduitEntrepotController from '../controllers/ProduitEntrepotController.js';
 import UniteVenteEntrepotController from '../controllers/UniteVenteEntrepotController.js';
+import ImportProduitController from '../controllers/ImportProduitController.js';
 import { authenticateToken } from '../middleware/middleware.js';
+import { uploadExcel } from '../middleware/uploadExcel.js';
 
 const router = express.Router();
 
@@ -40,6 +42,29 @@ router.get(
     '/entrepots/:id_entrepot/produits/filter',
     authenticateToken,
     ProduitEntrepotController.filterProduits
+);
+
+// ==================== IMPORT EXCEL ====================
+// Même fiche et mêmes vérifications que l'import de la page Produits,
+// mais les produits vont dans le catalogue de cet entrepôt.
+router.get(
+    '/entrepots/:id_entrepot/produits/import/modele',
+    authenticateToken,
+    ImportProduitController.modele
+);
+
+router.post(
+    '/entrepots/:id_entrepot/produits/import/apercu',
+    authenticateToken,
+    uploadExcel,
+    ImportProduitController.apercu
+);
+
+router.post(
+    '/entrepots/:id_entrepot/produits/import',
+    authenticateToken,
+    uploadExcel,
+    ImportProduitController.importer
 );
 
 // ==================== CRÉATION ====================
@@ -108,4 +133,4 @@ router.get(
     ProduitEntrepotController.getProduitById
 );
 
-export default router;
+export default router;

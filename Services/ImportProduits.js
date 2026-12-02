@@ -12,6 +12,7 @@
 import ExcelJS from 'exceljs';
 import { pool } from '../config/db.js';
 import EmplacementMagasin from '../models/EmplacementMagasin.js';
+import MouvementEntrepot from '../models/MouvementEntrepot.js';
 
 const MAX_LIGNES = 3000;
 const LIGNES_MODELE = 500;
@@ -29,6 +30,14 @@ const normaliser = (s) =>
 
 const propre = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const texte = (s, max) => propre(s).slice(0, max) || null;
+
+// Où vont les produits : la boutique du compte, ou un entrepôt (catalogue séparé, partagé par ses membres)
+const lieuDe = (idEntrepot) => {
+  const entrepot = Number(idEntrepot) || null;
+  return entrepot
+    ? { entrepot, dans: 'dans cet entrepôt', la: "l'entrepôt" }
+    : { entrepot: null, dans: 'dans ta boutique', la: 'la boutique' };
+};
 
 // Valeur d'une cellule ExcelJS en texte ou nombre simple
 const valeurCellule = (v) => {
@@ -262,10 +271,10 @@ const ressemble = (x, y) => {
   return distance(a, b) <= max;
 };
 
-async function nomsExistants(workspaceId) {
+async function nomsExistants(workspaceId, idEntrepot = null) {
   const originaux = {};
-  const lire = async (cle, sql) => {
-    const noms = (await pool.execute(sql, [workspaceId]))[0].map((r) => propre(r.nom)).filter(Boolean);
+  const lire = async (cle, sql, params = [workspaceId]) => {
+    const noms = (await pool.execute(sql, params))[0].map((r) => propre(r.nom)).filter(Boolean);
     originaux[cle] = new Set(noms);
     return new Set(noms.map(normaliser));
   };
@@ -275,7 +284,9 @@ async function nomsExistants(workspaceId) {
     marques: await lire('marques', 'SELECT nom FROM marques WHERE id_utilisateur = ?'),
     modeles: await lire('modeles', 'SELECT nom FROM modeles WHERE id_utilisateur = ?'),
     categories: await lire('categories', 'SELECT nom FROM categories WHERE id_utilisateur = ?'),
-    emplacements: await lire('emplacements', 'SELECT nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL'),
+    emplacements: idEntrepot
+      ? await lire('emplacements', 'SELECT nom FROM emplacements_magasin WHERE id_entrepot = ?', [Number(idEntrepot)])
+      : await lire('emplacements', 'SELECT nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL'),
     originaux,
   };
 }
@@ -285,25 +296,43 @@ async function nomsExistants(workspaceId) {
  * Les lignes « attention » s'importent quand même (le message dit ce qui manque).
  * Fournisseur ou unité vides : on prendra ceux choisis à l'écran (par défaut).
  */
-export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false } = {}) {
-  const [existants] = await pool.execute(
-    `SELECT p.id_produit, p.nom, md.nom AS modele, m.nom AS marque, p.prix_achat, p.prix_vente
-       FROM produits p
-       LEFT JOIN modeles md ON p.id_modele = md.id_modele
-       LEFT JOIN marques m ON p.id_marque = m.id_marque
-      WHERE p.id_utilisateur = ?`,
-    [workspaceId]
-  );
+export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false, idEntrepot = null } = {}) {
+  const lieu = lieuDe(idEntrepot);
+  // Produits déjà là : ceux de la boutique, ou ceux de l'entrepôt (id_produit = son id dans sa table)
+  const [existants] = lieu.entrepot
+    ? await pool.execute(
+      `SELECT p.id_produit_entrepot AS id_produit, p.nom, md.nom AS modele, m.nom AS marque, p.prix_achat, p.prix_vente
+         FROM produits_entrepot p
+         LEFT JOIN modeles md ON p.id_modele = md.id_modele
+         LEFT JOIN marques m ON p.id_marque = m.id_marque
+        WHERE p.id_entrepot = ? AND p.actif = 1`,
+      [lieu.entrepot]
+    )
+    : await pool.execute(
+      `SELECT p.id_produit, p.nom, md.nom AS modele, m.nom AS marque, p.prix_achat, p.prix_vente
+         FROM produits p
+         LEFT JOIN modeles md ON p.id_modele = md.id_modele
+         LEFT JOIN marques m ON p.id_marque = m.id_marque
+        WHERE p.id_utilisateur = ?`,
+      [workspaceId]
+    );
   const dejaLa = new Map(existants.map((p) => [cle(p.nom, p.modele, p.marque), p]));
   // Cartons déjà enregistrés (pour savoir ce qu'une mise à jour changerait)
   const cartons = new Map();
   if (mettreAJour && existants.length) {
-    const [uv] = await pool.execute(
-      `SELECT uv.id_produit, uv.quantite_base, uv.prix_vente, uv.prix_achat, uv.nom
-         FROM unites_vente uv JOIN produits p ON p.id_produit = uv.id_produit
-        WHERE p.id_utilisateur = ? AND uv.actif = TRUE`,
-      [workspaceId]
-    );
+    const [uv] = lieu.entrepot
+      ? await pool.execute(
+        `SELECT uv.id_produit_entrepot AS id_produit, uv.quantite_base, uv.prix_vente, uv.prix_achat, uv.nom
+           FROM unites_vente_entrepot uv JOIN produits_entrepot p ON p.id_produit_entrepot = uv.id_produit_entrepot
+          WHERE p.id_entrepot = ? AND p.actif = 1 AND uv.actif = TRUE`,
+        [lieu.entrepot]
+      )
+      : await pool.execute(
+        `SELECT uv.id_produit, uv.quantite_base, uv.prix_vente, uv.prix_achat, uv.nom
+           FROM unites_vente uv JOIN produits p ON p.id_produit = uv.id_produit
+          WHERE p.id_utilisateur = ? AND uv.actif = TRUE`,
+        [workspaceId]
+      );
     for (const u of uv) if (normaliser(u.nom) === 'carton') cartons.set(u.id_produit, u);
   }
   const vus = new Map();
@@ -474,9 +503,9 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false 
           if (changements.length) {
             etat = 'maj';
             id_produit_existant = ex.id_produit;
-            alertes.unshift(`Déjà dans ta boutique : sera mis à jour (${changements.join(', ')}).`);
-          } else alertes.unshift('Déjà dans ta boutique, rien à changer.');
-        } else alertes.unshift('Déjà dans ta boutique : ignoré (coche « Mettre à jour les produits déjà présents » pour compléter ses prix).');
+            alertes.unshift(`Déjà ${lieu.dans} : sera mis à jour (${changements.join(', ')}).`);
+          } else alertes.unshift(`Déjà ${lieu.dans}, rien à changer.`);
+        } else alertes.unshift(`Déjà ${lieu.dans} : ignoré (coche « Mettre à jour les produits déjà présents » pour compléter ses prix).`);
       }
     }
     if (l.nom && !vus.has(k)) vus.set(k, b.ligne_excel || i + 2);
@@ -504,7 +533,7 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false 
   const compte = (e) => lignes.filter((x) => x.etat === e).length;
   const aImporter = lignes.filter((x) => x.etat === 'pret' || x.etat === 'attention');
   const aMettreAJour = lignes.filter((x) => x.etat === 'maj');
-  const connus = await nomsExistants(workspaceId);
+  const connus = await nomsExistants(workspaceId, lieu.entrepot);
   const nouveaux = (champ, table) => [
     ...new Map(
       aImporter.map((x) => x[champ]).filter(Boolean).filter((x) => !connus[table].has(normaliser(x))).map((x) => [normaliser(x), x])
@@ -565,12 +594,13 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false 
 // ------------------------------------------------------------
 const symboleDe = (nom) => normaliser(nom).replace(/\s+/g, '').slice(0, 3) || 'u';
 
-export async function importer({ lignes, id_fournisseur, id_unite, id_categorie, categorie_nom, mettre_a_jour = false }, workspaceId) {
-  const { lignes: verifiees } = await analyser(lignes, workspaceId, { mettreAJour: mettre_a_jour }); // on revérifie tout ici
+export async function importer({ lignes, id_fournisseur, id_unite, id_categorie, categorie_nom, mettre_a_jour = false, id_entrepot = null }, workspaceId) {
+  const lieu = lieuDe(id_entrepot);
+  const { lignes: verifiees } = await analyser(lignes, workspaceId, { mettreAJour: mettre_a_jour, idEntrepot: lieu.entrepot }); // on revérifie tout ici
   const aCreer = verifiees.filter((l) => l.etat === 'pret' || l.etat === 'attention');
   const aMaj = verifiees.filter((l) => l.etat === 'maj');
   if (!aCreer.length && !aMaj.length) {
-    throw Object.assign(new Error('Aucun produit à importer : ils sont tous déjà dans ta boutique, ou en erreur dans le fichier.'), { status: 400 });
+    throw Object.assign(new Error(`Aucun produit à importer : ils sont tous déjà ${lieu.dans}, ou en erreur dans le fichier.`), { status: 400 });
   }
 
   // Valeurs par défaut (choisies à l'écran) pour les lignes sans fournisseur ou sans unité
@@ -624,18 +654,23 @@ export async function importer({ lignes, id_fournisseur, id_unite, id_categorie,
     const creerUnite = async (nom) =>
       (await cnx.execute('INSERT INTO unites (id_utilisateur, nom, symbole) VALUES (?, ?, ?)', [workspaceId, nom, symboleDe(nom)]))[0].insertId;
 
-    // Emplacement > rayon > étagère de la boutique
-    const [emps] = await cnx.execute(
-      'SELECT id_emplacement, id_parent, niveau, nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL',
-      [workspaceId]
-    );
+    // Emplacement > rayon > étagère de la boutique, ou de l'entrepôt (listes partagées par ses membres)
+    const [emps] = lieu.entrepot
+      ? await cnx.execute(
+        'SELECT id_emplacement, id_parent, niveau, nom FROM emplacements_magasin WHERE id_entrepot = ?',
+        [lieu.entrepot]
+      )
+      : await cnx.execute(
+        'SELECT id_emplacement, id_parent, niveau, nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL',
+        [workspaceId]
+      );
     const cacheEmp = new Map(emps.map((e) => [`${e.id_parent || 0}|${e.niveau}|${normaliser(e.nom)}`, e.id_emplacement]));
     const niveauEmp = async (idParent, niveau, nom) => {
       const k = `${idParent || 0}|${niveau}|${normaliser(nom)}`;
       if (cacheEmp.has(k)) return cacheEmp.get(k);
       const [ins] = await cnx.execute(
-        'INSERT INTO emplacements_magasin (id_utilisateur, id_entrepot, id_parent, niveau, nom) VALUES (?, NULL, ?, ?, ?)',
-        [workspaceId, idParent || null, niveau, nom]
+        'INSERT INTO emplacements_magasin (id_utilisateur, id_entrepot, id_parent, niveau, nom) VALUES (?, ?, ?, ?, ?)',
+        [workspaceId, lieu.entrepot, idParent || null, niveau, nom]
       );
       cacheEmp.set(k, ins.insertId);
       crees.emplacements++;
@@ -664,23 +699,41 @@ export async function importer({ lignes, id_fournisseur, id_unite, id_categorie,
         avecEmplacement = true;
       }
 
-      const [res] = await cnx.execute(
-        `INSERT INTO produits (id_utilisateur, nom, description, id_fournisseur, id_categorie, id_marque, id_modele, id_unite,
-                               prix_achat, prix_vente, quantite_stock, quantite_minimale, quantite_maximale,
-                               emplacement, rayon, etagere, statut, id_emplacement_magasin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'disponible', ?)`,
-        [workspaceId, l.nom, l.description || '', idFournisseur, idCategorie, idMarque, idModele, idUnite,
-         l.prix_achat, l.prix_vente, l.stock_total, l.quantite_minimale, l.quantite_maximale,
-         l.emplacement || '', l.rayon || '', l.etagere || '', idEmp]
-      );
-      const idProduit = res.insertId;
+      // Mêmes tables que le formulaire « Nouveau produit » : produits (boutique) ou produits_entrepot
+      const T = lieu.entrepot
+        ? { unites: 'unites_vente_entrepot', id: 'id_produit_entrepot' }
+        : { unites: 'unites_vente', id: 'id_produit' };
+      let idProduit;
+      if (lieu.entrepot) {
+        const [res] = await cnx.execute(
+          `INSERT INTO produits_entrepot (id_entrepot, id_utilisateur, nom, description, id_categorie, id_marque, id_modele, id_unite,
+                                          id_fournisseur, prix_achat, prix_vente, quantite_stock, quantite_minimale, quantite_maximale,
+                                          emplacement, rayon, etagere, id_emplacement, actif)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
+          [lieu.entrepot, workspaceId, l.nom, l.description || null, idCategorie, idMarque, idModele, idUnite,
+           idFournisseur, l.prix_achat, l.prix_vente, l.stock_total, l.quantite_minimale, l.quantite_maximale,
+           l.emplacement || null, l.rayon || null, l.etagere || null, idEmp]
+        );
+        idProduit = res.insertId;
+      } else {
+        const [res] = await cnx.execute(
+          `INSERT INTO produits (id_utilisateur, nom, description, id_fournisseur, id_categorie, id_marque, id_modele, id_unite,
+                                 prix_achat, prix_vente, quantite_stock, quantite_minimale, quantite_maximale,
+                                 emplacement, rayon, etagere, statut, id_emplacement_magasin)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'disponible', ?)`,
+          [workspaceId, l.nom, l.description || '', idFournisseur, idCategorie, idMarque, idModele, idUnite,
+           l.prix_achat, l.prix_vente, l.stock_total, l.quantite_minimale, l.quantite_maximale,
+           l.emplacement || '', l.rayon || '', l.etagere || '', idEmp]
+        );
+        idProduit = res.insertId;
+      }
 
       // Unités de vente. La principale est celle proposée d'office à la vente : seule une unité
       // saisie dans les colonnes « Unité de vente 1/2/3 » peut l'être (la 1re). Le carton et le
       // gros repris des colonnes CARTON ne le sont jamais : la vente reste à la pièce par défaut.
       for (const [k, u] of (l.unites_vente || []).entries()) {
         await cnx.execute(
-          `INSERT INTO unites_vente (id_produit, nom, quantite_base, prix_vente, prix_achat, est_principal, actif)
+          `INSERT INTO ${T.unites} (${T.id}, nom, quantite_base, prix_vente, prix_achat, est_principal, actif)
            VALUES (?, ?, ?, ?, ?, ?, TRUE)`,
           [idProduit, u.nom, u.quantite_base, u.prix_vente, u.prix_achat || 0, k === 0 && !u.auto]
         );
@@ -689,36 +742,47 @@ export async function importer({ lignes, id_fournisseur, id_unite, id_categorie,
 
       // Stock de départ : tracé comme une entrée, pour que l'historique du produit soit juste
       if (l.stock_total > 0) {
-        await cnx.execute(
-          `INSERT INTO mouvements_stock (id_utilisateur, id_produit, type_mouvement, quantite, ancienne_quantite, nouvelle_quantite, type_reference, notes)
-           VALUES (?, ?, 'entree', ?, 0, ?, 'import', 'Stock initial (import Excel)')`,
-          [workspaceId, idProduit, l.stock_total, l.stock_total]
-        );
+        if (lieu.entrepot) {
+          await MouvementEntrepot.log(cnx, {
+            id_entrepot: lieu.entrepot, id_produit_entrepot: idProduit, id_utilisateur: workspaceId,
+            type_mouvement: 'entree', quantite: l.stock_total, ancienne_quantite: 0, nouvelle_quantite: l.stock_total,
+            type_reference: 'stock_initial', notes: 'Stock initial (import Excel)',
+          });
+        } else {
+          await cnx.execute(
+            `INSERT INTO mouvements_stock (id_utilisateur, id_produit, type_mouvement, quantite, ancienne_quantite, nouvelle_quantite, type_reference, notes)
+             VALUES (?, ?, 'entree', ?, 0, ?, 'import', 'Stock initial (import Excel)')`,
+            [workspaceId, idProduit, l.stock_total, l.stock_total]
+          );
+        }
         stocksInitiaux++;
       }
     }
 
     // Produits déjà présents : on complète prix et carton, sans jamais effacer une valeur
     let misAJour = 0;
+    const TP = lieu.entrepot
+      ? { produits: 'produits_entrepot', unites: 'unites_vente_entrepot', id: 'id_produit_entrepot', idUv: 'id_unite_vente_entrepot', filtre: 'id_entrepot = ?', val: lieu.entrepot }
+      : { produits: 'produits', unites: 'unites_vente', id: 'id_produit', idUv: 'id_unite_vente', filtre: 'id_utilisateur = ?', val: workspaceId };
     for (const l of aMaj) {
       const champs = [];
       const valeurs = [];
       if (l.prix_achat > 0) { champs.push('prix_achat = ?'); valeurs.push(l.prix_achat); }
       if (l.prix_vente > 0) { champs.push('prix_vente = ?'); valeurs.push(l.prix_vente); }
       if (champs.length) {
-        await cnx.execute(`UPDATE produits SET ${champs.join(', ')} WHERE id_produit = ? AND id_utilisateur = ?`,
-          [...valeurs, l.id_produit_existant, workspaceId]);
+        await cnx.execute(`UPDATE ${TP.produits} SET ${champs.join(', ')} WHERE ${TP.id} = ? AND ${TP.filtre}`,
+          [...valeurs, l.id_produit_existant, TP.val]);
       }
       const carton = (l.unites_vente || []).find((u) => u.auto && normaliser(u.nom) === 'carton');
       if (carton) {
-        const [uvs] = await cnx.execute('SELECT id_unite_vente, nom FROM unites_vente WHERE id_produit = ?', [l.id_produit_existant]);
+        const [uvs] = await cnx.execute(`SELECT ${TP.idUv} AS id, nom FROM ${TP.unites} WHERE ${TP.id} = ?`, [l.id_produit_existant]);
         const ex = uvs.find((u) => normaliser(u.nom) === 'carton');
         if (ex) {
-          await cnx.execute('UPDATE unites_vente SET quantite_base = ?, prix_vente = ?, prix_achat = ?, actif = TRUE WHERE id_unite_vente = ?',
-            [carton.quantite_base, carton.prix_vente, carton.prix_achat || 0, ex.id_unite_vente]);
+          await cnx.execute(`UPDATE ${TP.unites} SET quantite_base = ?, prix_vente = ?, prix_achat = ?, actif = TRUE WHERE ${TP.idUv} = ?`,
+            [carton.quantite_base, carton.prix_vente, carton.prix_achat || 0, ex.id]);
         } else {
           await cnx.execute(
-            `INSERT INTO unites_vente (id_produit, nom, quantite_base, prix_vente, prix_achat, est_principal, actif)
+            `INSERT INTO ${TP.unites} (${TP.id}, nom, quantite_base, prix_vente, prix_achat, est_principal, actif)
              VALUES (?, 'Carton', ?, ?, ?, FALSE, TRUE)`,
             [l.id_produit_existant, carton.quantite_base, carton.prix_vente, carton.prix_achat || 0]
           );
@@ -729,7 +793,7 @@ export async function importer({ lignes, id_fournisseur, id_unite, id_categorie,
     }
 
     await cnx.commit();
-    if (avecEmplacement) await EmplacementMagasin.synchroniser(workspaceId).catch(() => {});
+    if (avecEmplacement) await EmplacementMagasin.synchroniser(workspaceId, lieu.entrepot).catch(() => {});
     return {
       crees: aCreer.length,
       mis_a_jour: misAJour,
@@ -802,9 +866,13 @@ const lettre = (n) => {
   return s;
 };
 
-export async function modeleExcel(workspaceId) {
-  // Listes de la boutique (menus déroulants)
-  const lire = async (sql) => (await pool.execute(sql, [workspaceId]))[0].map((r) => propre(r.nom)).filter(Boolean);
+export async function modeleExcel(workspaceId, { idEntrepot = null } = {}) {
+  const lieu = lieuDe(idEntrepot);
+  // Listes de la boutique (menus déroulants) ; les emplacements sont ceux de l'entrepôt s'il y en a un
+  const lire = async (sql, params = [workspaceId]) => (await pool.execute(sql, params))[0].map((r) => propre(r.nom)).filter(Boolean);
+  const niveau = (n) => (lieu.entrepot
+    ? lire('SELECT DISTINCT nom FROM emplacements_magasin WHERE id_entrepot = ? AND niveau = ? ORDER BY nom', [lieu.entrepot, n])
+    : lire('SELECT DISTINCT nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL AND niveau = ? ORDER BY nom', [workspaceId, n]));
   const listes = workspaceId
     ? {
         fournisseurs: await lire('SELECT nom FROM fournisseurs WHERE id_utilisateur = ? AND actif = TRUE ORDER BY nom'),
@@ -812,9 +880,9 @@ export async function modeleExcel(workspaceId) {
         marques: await lire('SELECT nom FROM marques WHERE id_utilisateur = ? ORDER BY nom'),
         modeles: await lire('SELECT DISTINCT nom FROM modeles WHERE id_utilisateur = ? ORDER BY nom'),
         unites: await lire('SELECT nom FROM unites WHERE id_utilisateur = ? ORDER BY nom'),
-        emplacements: await lire("SELECT DISTINCT nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL AND niveau = 'emplacement' ORDER BY nom"),
-        rayons: await lire("SELECT DISTINCT nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL AND niveau = 'rayon' ORDER BY nom"),
-        etageres: await lire("SELECT DISTINCT nom FROM emplacements_magasin WHERE id_utilisateur = ? AND id_entrepot IS NULL AND niveau = 'etagere' ORDER BY nom"),
+        emplacements: await niveau('emplacement'),
+        rayons: await niveau('rayon'),
+        etageres: await niveau('etagere'),
       }
     : {};
 
@@ -823,7 +891,9 @@ export async function modeleExcel(workspaceId) {
   const ws = wb.addWorksheet('Produits', { views: [{ state: 'frozen', xSplit: 3, ySplit: 2 }] });
 
   // Ligne 1 : groupes (comme les étapes du formulaire) ; ligne 2 : champs
-  ws.addRow(COLONNES_MODELE.map(([g]) => g));
+  // Titre du groupe emplacement selon le lieu (la lecture du fichier ne dépend pas de ce titre)
+  const titreGroupe = (g) => (g === G_EMP && lieu.entrepot ? "EMPLACEMENT DANS L'ENTREPÔT" : g);
+  ws.addRow(COLONNES_MODELE.map(([g]) => titreGroupe(g)));
   ws.addRow(COLONNES_MODELE.map(([, t]) => t));
   let debut = 1;
   for (let c = 2; c <= COLONNES_MODELE.length + 1; c++) {
@@ -888,9 +958,11 @@ export async function modeleExcel(workspaceId) {
     "4. PRIX (FCFA) : prix d'achat et prix de vente de l'unité de base. Le propriétaire peut les remplir avant l'import.",
     "5. UNITÉS DE VENTE : les conditionnements dans lesquels tu vends (carton, bidon, gros…). Pour chacune : son nom, sa quantité de base (ex : 12 pièces dans un carton), son prix d'achat et son prix de vente. La première est l'unité principale.",
     "6. ÉTAPE 2 · QUANTITÉS : stock actuel, minimum et maximum, comptés dans l'unité de base (ex : 2 cartons de 12 + 4 pièces = 28).",
-    '7. EMPLACEMENT EN MAGASIN : un rayon va dans un emplacement, une étagère dans un rayon.',
-    "8. Dans Miyo : Produits > Importer Excel > Vérifier. Rien n'est créé avant ta confirmation.",
-    '9. Un produit déjà présent dans la boutique (même nom, modèle et marque) est ignoré.',
+    `7. ${titreGroupe(G_EMP)} : un rayon va dans un emplacement, une étagère dans un rayon.`,
+    lieu.entrepot
+      ? "8. Dans Miyo : Entrepôt > Importer Excel > Vérifier. Rien n'est créé avant ta confirmation."
+      : "8. Dans Miyo : Produits > Importer Excel > Vérifier. Rien n'est créé avant ta confirmation.",
+    `9. Un produit déjà présent ${lieu.dans.replace('ta ', 'la ')} (même nom, modèle et marque) est ignoré, sauf si tu coches « Mettre à jour les produits déjà présents ».`,
   ].forEach((t, i) => {
     const row = aide.addRow([t]);
     if (i === 0) row.font = { bold: true, size: 14, color: { argb: 'FFC2410C' } };
