@@ -1,0 +1,263 @@
+// Services/NettoyageMagasin.js
+// Console Super Admin : après la formation d'un client,
+//   - effacer les données de test d'un magasin (ventes, dépenses, achats…) en gardant
+//     le catalogue, les fournisseurs, les employés et les réglages ;
+//   - ou supprimer le magasin entier (le compte du patron et tout ce qui lui est lié).
+// Les deux actions demandent trois fois le mot de passe du Super Admin (voir verifierMotsDePasse).
+import bcrypt from 'bcrypt';
+import { pool } from '../config/db.js';
+import { effacerCompte } from './SuppressionCompte.js';
+
+// Mouvements qui fixent le stock de départ : gardés quand on efface les tests
+const MOUVEMENTS_INITIAUX = ['import', 'stock_initial'];
+export const CHOIX_STOCK = ['avant', 'zero', 'garder'];
+
+const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+
+/** Le mot de passe du Super Admin, saisi trois fois, doit être juste les trois fois. */
+export async function verifierMotsDePasse(idSuperAdmin, motsDePasse) {
+    if (!Array.isArray(motsDePasse) || motsDePasse.length !== 3 || motsDePasse.some((m) => typeof m !== 'string' || !m)) {
+        throw fail('Saisis ton mot de passe trois fois pour confirmer.');
+    }
+    const [[sa]] = await pool.query('SELECT password, actif FROM super_admins WHERE id_super_admin = ?', [idSuperAdmin]);
+    if (!sa || !sa.actif) throw fail('Compte de la console introuvable ou désactivé.', 403);
+    for (const [i, mdp] of motsDePasse.entries()) {
+        // eslint-disable-next-line no-await-in-loop
+        if (!(await bcrypt.compare(mdp, sa.password))) {
+            throw fail(`Mot de passe incorrect (confirmation ${i + 1} sur 3). Rien n'a été effacé.`, 403);
+        }
+    }
+}
+
+/** Le magasin, son patron et les entrepôts dont le patron est propriétaire. */
+async function cible(conn, idMagasin) {
+    const [[m]] = await conn.query(
+        `SELECT m.id_magasin, m.nom_commercial, m.id_utilisateur, u.fullname AS nom_patron
+           FROM magasins m JOIN utilisateurs u ON u.id_utilisateur = m.id_utilisateur
+          WHERE m.id_magasin = ?`,
+        [idMagasin]
+    );
+    if (!m) throw fail('Magasin introuvable.', 404);
+    const [e] = await conn.query('SELECT id_entrepot FROM entrepots WHERE id_utilisateur_proprietaire = ?', [m.id_utilisateur]);
+    return { ...m, entrepots: e.map((r) => r.id_entrepot) };
+}
+
+const tablesExistantes = async (conn) => {
+    const [r] = await conn.query('SELECT TABLE_NAME AS t FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()');
+    return new Set(r.map((x) => x.t));
+};
+
+const listeOuZero = (ids) => (ids.length ? ids : [0]);
+
+/**
+ * Ce qui serait effacé, par groupe (affiché avant de confirmer).
+ * Chaque requête : [groupe, libellé, table, condition, paramètres].
+ */
+function requetesComptage(c) {
+    const u = c.id_utilisateur;
+    const E = listeOuZero(c.entrepots);
+    const ini = MOUVEMENTS_INITIAUX;
+    return [
+        ['ventes', 'Ventes', 'commandes_vente', 'id_utilisateur = ?', [u]],
+        ['ventes', 'Factures', 'factures_vente', 'id_utilisateur = ?', [u]],
+        ['ventes', 'Paiements et encaissements', 'paiements', 'id_utilisateur = ?', [u]],
+        ['ventes', 'Retours clients', 'retours_clients', 'id_utilisateur = ?', [u]],
+        ['ventes', 'Sessions de caisse', 'sessions_caisse', 'id_utilisateur = ?', [u]],
+        ['ventes', 'Relances clients', 'relances_clients', 'id_utilisateur = ?', [u]],
+        ['depenses', 'Dépenses', 'depenses', 'id_utilisateur = ?', [u]],
+        ['achats', 'Commandes fournisseurs', 'commandes_achat', 'id_utilisateur = ?', [u]],
+        ['achats', 'Réceptions', 'receptions', 'id_utilisateur = ?', [u]],
+        ['achats', 'Retours fournisseurs', 'retours_fournisseurs', 'id_utilisateur = ?', [u]],
+        ['achats', 'Paiements aux fournisseurs', 'operations_compte_fournisseur', 'id_utilisateur = ?', [u]],
+        ['achats', 'Transferts', 'transferts_stock', 'id_utilisateur_destination = ? OR id_entrepot_source IN (?)', [u, E]],
+        ['achats', 'Inventaires', 'inventaires', 'id_utilisateur = ?', [u]],
+        ['achats', "Inventaires d'entrepôt", 'inventaires_entrepot', 'id_entrepot IN (?)', [E]],
+        ['clients', 'Clients', 'clients', 'id_utilisateur = ?', [u]],
+        ['journal', "Lignes du journal d'activité", 'journal_activite', 'id_utilisateur = ?', [u]],
+        ['stock', 'Mouvements de stock (boutique)', 'mouvements_stock',
+            "id_utilisateur = ? AND COALESCE(type_reference, '') NOT IN (?)", [u, ini]],
+        ['stock', "Mouvements de stock (entrepôt)", 'mouvements_entrepot',
+            "id_entrepot IN (?) AND COALESCE(type_reference, '') NOT IN (?)", [E, ini]],
+    ];
+}
+
+/** GET : ce que contient le magasin, pour choisir quoi effacer. */
+export async function resumeDonneesTest(idMagasin) {
+    const conn = await pool.getConnection();
+    try {
+        const c = await cible(conn, idMagasin);
+        const tables = await tablesExistantes(conn);
+        const groupes = {};
+        for (const [groupe, libelle, table, where, params] of requetesComptage(c)) {
+            if (!tables.has(table)) continue;
+            // eslint-disable-next-line no-await-in-loop
+            const [[{ n }]] = await conn.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`, params);
+            (groupes[groupe] ||= []).push({ libelle, nombre: Number(n) });
+        }
+        const [[g]] = await conn.query(
+            `SELECT (SELECT COUNT(*) FROM produits WHERE id_utilisateur = ?) AS produits,
+                    (SELECT COUNT(*) FROM employes WHERE id_utilisateur = ?) AS employes,
+                    (SELECT COUNT(*) FROM fournisseurs WHERE id_utilisateur = ?) AS fournisseurs`,
+            [c.id_utilisateur, c.id_utilisateur, c.id_utilisateur]
+        );
+        return {
+            magasin: { id_magasin: c.id_magasin, nom: c.nom_commercial, patron: c.nom_patron, nb_entrepots: c.entrepots.length },
+            groupes,
+            gardes: { produits: Number(g.produits), employes: Number(g.employes), fournisseurs: Number(g.fournisseurs) },
+        };
+    } finally {
+        conn.release();
+    }
+}
+
+/**
+ * Efface les données de test d'un magasin, en une seule transaction (tout ou rien).
+ * options : { ventes, depenses, achats, clients, journal : booléens, stock : 'avant' | 'zero' | 'garder' }
+ *   - stock 'avant'  : chaque produit retrouve le stock qu'il avait avant sa première opération effacée ;
+ *   - stock 'zero'   : tout le stock (boutique et entrepôts du patron) repasse à 0 ;
+ *   - stock 'garder' : le stock et ses mouvements ne changent pas.
+ */
+export async function effacerDonneesTest(idMagasin, options = {}) {
+    const o = {
+        ventes: !!options.ventes,
+        depenses: !!options.depenses,
+        achats: !!options.achats,
+        clients: !!options.clients,
+        journal: !!options.journal,
+        stock: CHOIX_STOCK.includes(options.stock) ? options.stock : 'garder',
+    };
+    if (o.clients && !o.ventes) throw fail('Pour effacer les clients, efface aussi les ventes (elles leur sont liées).');
+    if (!o.ventes && !o.depenses && !o.achats && !o.clients && !o.journal && o.stock === 'garder') {
+        throw fail('Choisis au moins une chose à effacer.');
+    }
+
+    const conn = await pool.getConnection();
+    try {
+        await conn.beginTransaction();
+        const c = await cible(conn, idMagasin);
+        const tables = await tablesExistantes(conn);
+        const u = c.id_utilisateur;
+        const E = listeOuZero(c.entrepots);
+        const bilan = {};
+        const effacer = async (cle, table, where, params) => {
+            if (!tables.has(table)) return;
+            const [r] = await conn.query(`DELETE FROM ${table} WHERE ${where}`, params);
+            bilan[cle] = (bilan[cle] || 0) + r.affectedRows;
+        };
+
+        // 1. Stock : on lit l'état d'avant les tests AVANT d'effacer les mouvements
+        if (o.stock === 'avant') {
+            const ini = MOUVEMENTS_INITIAUX;
+            const [rb] = await conn.query(
+                `UPDATE produits p
+                   JOIN (SELECT m.id_produit, m.ancienne_quantite
+                           FROM mouvements_stock m
+                           JOIN (SELECT id_produit, MIN(id_mouvement) AS premier
+                                   FROM mouvements_stock
+                                  WHERE id_utilisateur = ? AND COALESCE(type_reference, '') NOT IN (?)
+                                  GROUP BY id_produit) f ON f.premier = m.id_mouvement) a ON a.id_produit = p.id_produit
+                    SET p.quantite_stock = GREATEST(COALESCE(a.ancienne_quantite, 0), 0)
+                  WHERE p.id_utilisateur = ?`,
+                [u, ini, u]
+            );
+            bilan.produits_stock_remis = rb.affectedRows;
+            if (tables.has('mouvements_entrepot') && c.entrepots.length) {
+                const [re] = await conn.query(
+                    `UPDATE produits_entrepot p
+                       JOIN (SELECT m.id_produit_entrepot, m.ancienne_quantite
+                               FROM mouvements_entrepot m
+                               JOIN (SELECT id_produit_entrepot, MIN(id_mouvement_entrepot) AS premier
+                                       FROM mouvements_entrepot
+                                      WHERE id_entrepot IN (?) AND COALESCE(type_reference, '') NOT IN (?)
+                                      GROUP BY id_produit_entrepot) f ON f.premier = m.id_mouvement_entrepot) a
+                         ON a.id_produit_entrepot = p.id_produit_entrepot
+                        SET p.quantite_stock = GREATEST(COALESCE(a.ancienne_quantite, 0), 0)
+                      WHERE p.id_entrepot IN (?)`,
+                    [E, ini, E]
+                );
+                bilan.produits_entrepot_stock_remis = re.affectedRows;
+            }
+            await effacer('mouvements_stock', 'mouvements_stock', "id_utilisateur = ? AND COALESCE(type_reference, '') NOT IN (?)", [u, ini]);
+            await effacer('mouvements_entrepot', 'mouvements_entrepot', "id_entrepot IN (?) AND COALESCE(type_reference, '') NOT IN (?)", [E, ini]);
+        } else if (o.stock === 'zero') {
+            const [rz] = await conn.query('UPDATE produits SET quantite_stock = 0 WHERE id_utilisateur = ?', [u]);
+            bilan.produits_stock_remis = rz.affectedRows;
+            if (c.entrepots.length) {
+                const [rze] = await conn.query('UPDATE produits_entrepot SET quantite_stock = 0 WHERE id_entrepot IN (?)', [E]);
+                bilan.produits_entrepot_stock_remis = rze.affectedRows;
+            }
+            await effacer('mouvements_stock', 'mouvements_stock', 'id_utilisateur = ?', [u]);
+            await effacer('mouvements_entrepot', 'mouvements_entrepot', 'id_entrepot IN (?)', [E]);
+        }
+
+        // 2. Ventes, caisse, encaissements
+        if (o.ventes) {
+            await effacer('paiements', 'paiements', 'id_utilisateur = ?', [u]);
+            await effacer('paiements', 'reglements', 'id_utilisateur = ?', [u]);
+            await effacer('retours_clients', 'retours_clients', 'id_utilisateur = ?', [u]);
+            await effacer('factures', 'factures_vente', 'id_utilisateur = ?', [u]);
+            await effacer('sorties_stock', 'sorties_stock', 'id_utilisateur = ?', [u]);
+            await effacer('ventes', 'commandes_vente', 'id_utilisateur = ?', [u]);
+            await effacer('ventes', 'ventes_hors_ligne', 'id_utilisateur = ?', [u]);
+            await effacer('sessions_caisse', 'sessions_caisse', 'id_utilisateur = ?', [u]);
+            await effacer('relances', 'relances_clients', 'id_utilisateur = ?', [u]);
+            await effacer('alertes', 'alertes_stock', 'id_utilisateur = ?', [u]);
+        }
+
+        // 3. Dépenses (les catégories de dépenses sont gardées)
+        if (o.depenses) await effacer('depenses', 'depenses', 'id_utilisateur = ?', [u]);
+
+        // 4. Achats, transferts, inventaires (fournisseurs et comptes fournisseurs gardés)
+        if (o.achats) {
+            await effacer('transferts', 'transferts_stock', 'id_utilisateur_destination = ? OR id_entrepot_source IN (?)', [u, E]);
+            await effacer('retours_fournisseurs', 'retours_fournisseurs', 'id_utilisateur = ?', [u]);
+            await effacer('receptions', 'receptions', 'id_utilisateur = ?', [u]);
+            await effacer('paiements_fournisseurs', 'paiements_fournisseurs', 'id_utilisateur = ?', [u]);
+            await effacer('paiements_fournisseurs', 'operations_compte_fournisseur', 'id_utilisateur = ?', [u]);
+            await effacer('paiements_fournisseurs', 'rapprochements_fournisseur', 'id_utilisateur = ?', [u]);
+            await effacer('commandes_achat', 'commandes_achat', 'id_utilisateur = ?', [u]);
+            await effacer('entrees_stock', 'entrees_stock', 'id_utilisateur = ?', [u]);
+            await effacer('inventaires', 'inventaires', 'id_utilisateur = ?', [u]);
+            await effacer('ajustements', 'ajustements_stock', 'id_utilisateur = ?', [u]);
+            await effacer('entrepot', 'entrees_stock_entrepot', 'id_entrepot IN (?)', [E]);
+            await effacer('entrepot', 'sorties_stock_entrepot', 'id_entrepot IN (?)', [E]);
+            await effacer('entrepot', 'ajustements_stock_entrepot', 'id_entrepot IN (?)', [E]);
+            await effacer('inventaires', 'inventaires_entrepot', 'id_entrepot IN (?)', [E]);
+        }
+
+        // 5. Clients (après leurs ventes)
+        if (o.clients) await effacer('clients', 'clients', 'id_utilisateur = ?', [u]);
+
+        // 6. Journal d'activité du magasin
+        if (o.journal) await effacer('journal', 'journal_activite', 'id_utilisateur = ?', [u]);
+
+        await conn.commit();
+        return { magasin: { id_magasin: c.id_magasin, nom: c.nom_commercial, patron: c.nom_patron }, options: o, bilan };
+    } catch (e) {
+        await conn.rollback();
+        throw e;
+    } finally {
+        conn.release();
+    }
+}
+
+/**
+ * Supprime le magasin entier : le compte du patron, ses employés, ses entrepôts
+ * et toutes leurs données. Le nom du magasin doit être retapé à l'identique.
+ */
+export async function supprimerMagasin(idMagasin, confirmationNom) {
+    const conn = await pool.getConnection();
+    let c;
+    try {
+        c = await cible(conn, idMagasin);
+    } finally {
+        conn.release();
+    }
+    const attendu = String(c.nom_commercial || '').trim().toLowerCase();
+    if (!attendu || String(confirmationNom || '').trim().toLowerCase() !== attendu) {
+        throw fail(`Tape exactement le nom du magasin (« ${c.nom_commercial} ») pour confirmer.`);
+    }
+    const ok = await effacerCompte(c.id_utilisateur);
+    if (!ok) throw fail('Le compte du patron était déjà supprimé.', 404);
+    return { magasin: { id_magasin: c.id_magasin, nom: c.nom_commercial, patron: c.nom_patron, id_utilisateur: c.id_utilisateur } };
+}

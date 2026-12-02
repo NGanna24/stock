@@ -443,13 +443,12 @@ class UtilisateurController {
             // ═══════════════════════════════════════════════════════════
 // ✅ NOUVEAU : charger les entrepôts + fonctionnalités
 // ═══════════════════════════════════════════════════════════
+// Un employé voit les entrepôts de son patron (l'accès à la page suit ses permissions)
 let entrepots = [];
-if (type === 'utilisateur') {
-    try {
-        entrepots = await Entrepot.findAllByUser(user.id_utilisateur);
-    } catch (err) {
-        console.error('⚠️ Impossible de charger les entrepôts:', err);
-    }
+try {
+    entrepots = await Entrepot.findAllByUser(type === 'utilisateur' ? user.id_utilisateur : (user.id_patron || user.id_utilisateur));
+} catch (err) {
+    console.error('⚠️ Impossible de charger les entrepôts:', err);
 }
 
 const fonctionnalites = {
@@ -602,7 +601,14 @@ return res.status(200).json({
                 if (!emp) {
                     return res.status(404).json({ success: false, message: 'Employé non trouvé' });
                 }
-                return res.status(200).json({ success: true, user: UtilisateurController.profilEmploye(emp) });
+                // Entrepôts du patron : l'employé y accède si ses permissions le permettent
+                let entrepotsPatron = [];
+                try {
+                    entrepotsPatron = await Entrepot.findAllByUser(req.user.id_utilisateur);
+                } catch (err) {
+                    console.error('⚠️ Impossible de charger les entrepôts:', err);
+                }
+                return res.status(200).json({ success: true, user: UtilisateurController.profilEmploye(emp, entrepotsPatron) });
             }
 
             const userId = req.user.id;
@@ -800,7 +806,7 @@ return res.status(200).json({
         }
     }
 
-    static profilEmploye(emp) {
+    static profilEmploye(emp, entrepots = []) {
         return {
             id: emp.id_employe,
             type: 'employe',
@@ -814,8 +820,8 @@ return res.status(200).json({
             photo_url: emp.photo_url || null,
             date_creation: emp.date_creation,
             derniere_connexion: emp.derniere_connexion,
-            entrepots: [],
-            fonctionnalites: { entrepot: false, multi_magasins: false, transferts: false },
+            entrepots,
+            fonctionnalites: { entrepot: entrepots.length > 0, multi_magasins: false, transferts: entrepots.length > 0 },
         };
     }
 
@@ -859,7 +865,8 @@ return res.status(200).json({
 
         if (nom === undefined && cleanedTelephone === undefined) {
             const emp = await Employe.findById(idEmploye);
-            return res.status(200).json({ success: true, message: 'Aucune modification', user: UtilisateurController.profilEmploye(emp) });
+            const entrepotsPatron = await Entrepot.findAllByUser(idPatron).catch(() => []);
+            return res.status(200).json({ success: true, message: 'Aucune modification', user: UtilisateurController.profilEmploye(emp, entrepotsPatron) });
         }
 
         await Employe.update(idEmploye, idPatron, { fullname: nom, telephone: cleanedTelephone });
@@ -870,7 +877,7 @@ return res.status(200).json({
         return res.status(200).json({
             success: true,
             message: 'Profil mis à jour avec succès',
-            user: UtilisateurController.profilEmploye(emp)
+            user: UtilisateurController.profilEmploye(emp, await Entrepot.findAllByUser(idPatron).catch(() => []))
         });
     }
 

@@ -1,5 +1,24 @@
 // controllers/MagasinAdminController.js
 import MagasinAdmin from '../models/MagasinAdmin.js';
+import JournalSuperAdmin from '../models/JournalSuperAdmin.js';
+import { verifierMotsDePasse, resumeDonneesTest, effacerDonneesTest, supprimerMagasin } from '../Services/NettoyageMagasin.js';
+
+const idValide = (v) => {
+    const id = parseInt(v, 10);
+    return Number.isInteger(id) && id > 0 ? id : null;
+};
+const erreurNettoyage = (res, e, ou) => {
+    if (e.status && e.status < 500) return res.status(e.status).json({ success: false, message: e.message });
+    console.error(`❌ MagasinAdminController.${ou}:`, e);
+    return res.status(500).json({ success: false, message: 'Erreur serveur : rien n\'a été effacé.' });
+};
+const noter = (req, ligne) => JournalSuperAdmin.noter({
+    ...ligne,
+    id_super_admin: req.superAdmin?.id_super_admin ?? null,
+    acteur_nom: req.superAdmin?.fullname ?? null,
+    ip: req.ip,
+    user_agent: req.headers['user-agent'],
+});
 
 const getBaseUrl = (req) => {
     if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/$/, '');
@@ -162,10 +181,55 @@ class MagasinAdminController {
         }
     }
 
+    /**
+     * GET /api/super-admin/magasins/:id/donnees-test
+     * Ce que le magasin contient, pour choisir ce qu'on efface.
+     */
+    static async resumeDonneesTest(req, res) {
+        try {
+            const id = idValide(req.params.id);
+            if (!id) return res.status(400).json({ success: false, message: 'id invalide' });
+            return res.json({ success: true, data: await resumeDonneesTest(id) });
+        } catch (e) { return erreurNettoyage(res, e, 'resumeDonneesTest'); }
+    }
 
+    /**
+     * POST /api/super-admin/magasins/:id/donnees-test/effacer
+     * body : { mots_de_passe: [3 fois le mot de passe], options: { ventes, depenses, achats, clients, journal, stock } }
+     */
+    static async effacerDonneesTest(req, res) {
+        try {
+            const id = idValide(req.params.id);
+            if (!id) return res.status(400).json({ success: false, message: 'id invalide' });
+            await verifierMotsDePasse(req.superAdmin?.id_super_admin, req.body?.mots_de_passe);
+            const r = await effacerDonneesTest(id, req.body?.options || {});
+            await noter(req, {
+                action: 'magasin', cible_type: 'magasin', cible_id: id, cible_nom: r.magasin.nom,
+                libelle: 'Données de test effacées', details: { options: r.options, bilan: r.bilan },
+            });
+            return res.json({ success: true, message: 'Données de test effacées.', data: r });
+        } catch (e) { return erreurNettoyage(res, e, 'effacerDonneesTest'); }
+    }
 
-
-    
+    /**
+     * POST /api/super-admin/magasins/:id/supprimer
+     * body : { mots_de_passe: [3 fois le mot de passe], confirmation_nom: nom du magasin }
+     * Supprime le compte du patron, ses employés, ses entrepôts et toutes leurs données.
+     */
+    static async supprimerMagasin(req, res) {
+        try {
+            const id = idValide(req.params.id);
+            if (!id) return res.status(400).json({ success: false, message: 'id invalide' });
+            await verifierMotsDePasse(req.superAdmin?.id_super_admin, req.body?.mots_de_passe);
+            const r = await supprimerMagasin(id, req.body?.confirmation_nom);
+            await noter(req, {
+                action: 'magasin', cible_type: 'magasin', cible_id: id, cible_nom: r.magasin.nom,
+                libelle: 'Magasin supprimé avec toutes ses données',
+                details: { patron: r.magasin.patron, id_utilisateur: r.magasin.id_utilisateur },
+            });
+            return res.json({ success: true, message: `Le magasin « ${r.magasin.nom} » et toutes ses données ont été supprimés.`, data: r });
+        } catch (e) { return erreurNettoyage(res, e, 'supprimerMagasin'); }
+    }
 }
 
 export default MagasinAdminController;
