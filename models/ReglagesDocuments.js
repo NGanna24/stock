@@ -15,7 +15,7 @@ export const TYPES_DOCUMENTS = [
 ];
 // Documents dont le cachet dépend du paiement
 const SELON_PAIEMENT = ['facture', 'ticket'];
-export const MODELES_FACTURE = ['classique', 'moderne', 'epure', 'compact'];
+export const MODELES_FACTURE = ['classique', 'moderne', 'epure', 'compact', 'carnet'];
 const MAX_CACHETS = 20;
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
