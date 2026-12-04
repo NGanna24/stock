@@ -447,6 +447,26 @@ CREATE TABLE IF NOT EXISTS push_envois (
         REFERENCES utilisateurs(id_utilisateur) ON DELETE CASCADE
 )`;
 
+// Historique des notifications : chaque notification envoyée au téléphone est gardée ici,
+// pour la retrouver dans l'application même si elle a été effacée du téléphone
+// (nouvelle table, aucune table existante n'est touchée)
+const TABLE_NOTIFICATIONS = `
+CREATE TABLE IF NOT EXISTS notifications (
+    id_notification INT AUTO_INCREMENT PRIMARY KEY,
+    id_utilisateur INT NOT NULL,
+    type_compte ENUM('utilisateur', 'employe') NOT NULL DEFAULT 'utilisateur',
+    id_employe INT NULL,
+    titre VARCHAR(150) NOT NULL,
+    texte VARCHAR(500) NOT NULL,
+    type VARCHAR(30) NULL,
+    ecran VARCHAR(255) NULL,
+    lue TINYINT(1) NOT NULL DEFAULT 0,
+    date_creation DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_notif_dest (id_utilisateur, type_compte, id_employe, date_creation),
+    CONSTRAINT fk_notification_utilisateur FOREIGN KEY (id_utilisateur)
+        REFERENCES utilisateurs(id_utilisateur) ON DELETE CASCADE
+)`;
+
 /* ------------------------------------------------------------------
    Lignes faites dans l'unité de base : l'ancien code enregistrait le mot
    « Unité » au lieu du vrai nom (Pièce, Litre…). On remet le bon nom.
@@ -530,6 +550,7 @@ export async function executerMigrations(pool) {
         await conn.query(TABLE_PERMISSIONS_ROLES);
         await conn.query(TABLE_APPAREILS_PUSH);
         await conn.query(TABLE_PUSH_ENVOIS);
+        await conn.query(TABLE_NOTIFICATIONS);
         if (!(await colonneExiste(conn, 'produits', 'id_emplacement_magasin'))) {
             await conn.query('ALTER TABLE produits ADD COLUMN id_emplacement_magasin INT NULL');
             await conn.query('ALTER TABLE produits ADD INDEX idx_produit_emplacement (id_emplacement_magasin)');

@@ -1,5 +1,6 @@
 // controllers/NotificationController.js
-// Enregistrement des téléphones pour les notifications push (application Miyo).
+// Enregistrement des téléphones pour les notifications push (application Miyo)
+// et historique des notifications reçues.
 import { pool } from '../config/db.js';
 import { envoyer, envoyerResume } from '../Services/notificationsPush.js';
 
@@ -7,7 +8,121 @@ const JETON_VALIDE = /^(Exponent|Expo)PushToken\[[^\]]{10,160}\]$/;
 
 const lireJeton = (req) => String(req.body?.jeton || '').trim();
 
+/** Destinataire connecté : le patron, ou un employé précis. */
+const destinataire = (req) => {
+    const employe = req.user.type === 'employe';
+    return {
+        sql: 'id_utilisateur = ? AND type_compte = ? AND (id_employe <=> ?)',
+        params: [req.user.id_utilisateur, employe ? 'employe' : 'utilisateur', employe ? (req.user.id_employe || null) : null],
+    };
+};
+
+const listeIds = (v) => (Array.isArray(v) ? v : [])
+    .map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
+
 class NotificationController {
+    /* ============================================================
+       HISTORIQUE
+       ============================================================ */
+
+    /** GET /api/notifications/historique?page=&limit=&filtre=non_lues */
+    static async historique(req, res) {
+        try {
+            const d = destinataire(req);
+            const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
+            const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+            const nonLues = req.query.filtre === 'non_lues';
+            const where = `${d.sql}${nonLues ? ' AND lue = 0' : ''}`;
+            const [[c]] = await pool.query(
+                `SELECT COUNT(*) AS total, SUM(lue = 0) AS non_lues FROM notifications WHERE ${d.sql}`,
+                d.params
+            );
+            const [[f]] = nonLues
+                ? await pool.query(`SELECT COUNT(*) AS total FROM notifications WHERE ${where}`, d.params)
+                : [[c]];
+            const [lignes] = await pool.query(
+                `SELECT id_notification, titre, texte, type, ecran, lue, date_creation
+                   FROM notifications WHERE ${where}
+                  ORDER BY date_creation DESC, id_notification DESC
+                  LIMIT ? OFFSET ?`,
+                [...d.params, limit, (page - 1) * limit]
+            );
+            const total = Number(f.total) || 0;
+            return res.json({
+                success: true,
+                data: {
+                    lignes: lignes.map((l) => ({ ...l, lue: !!l.lue })),
+                    total,
+                    pages: Math.max(1, Math.ceil(total / limit)),
+                    page,
+                    tout: Number(c.total) || 0,
+                    non_lues: Number(c.non_lues) || 0,
+                },
+            });
+        } catch (e) {
+            console.error('❌ [Notifications] historique :', e.message);
+            return res.status(500).json({ success: false, message: 'Erreur serveur' });
+        }
+    }
+
+    /** GET /api/notifications/historique/non-lues — pour la pastille du menu */
+    static async nonLues(req, res) {
+        try {
+            const d = destinataire(req);
+            const [[c]] = await pool.query(`SELECT COUNT(*) AS nb FROM notifications WHERE ${d.sql} AND lue = 0`, d.params);
+            return res.json({ success: true, data: { non_lues: Number(c.nb) || 0 } });
+        } catch (e) {
+            console.error('❌ [Notifications] non lues :', e.message);
+            return res.status(500).json({ success: false, message: 'Erreur serveur' });
+        }
+    }
+
+    /** POST /api/notifications/historique/lues  { ids? } — sans ids : toutes */
+    static async marquerLues(req, res) {
+        try {
+            const d = destinataire(req);
+            const ids = listeIds(req.body?.ids);
+            if (Array.isArray(req.body?.ids) && !ids.length) return res.json({ success: true, modifiees: 0 });
+            const [r] = ids.length
+                ? await pool.query(`UPDATE notifications SET lue = 1 WHERE ${d.sql} AND lue = 0 AND id_notification IN (?)`, [...d.params, ids])
+                : await pool.query(`UPDATE notifications SET lue = 1 WHERE ${d.sql} AND lue = 0`, d.params);
+            return res.json({ success: true, modifiees: r.affectedRows });
+        } catch (e) {
+            console.error('❌ [Notifications] marquer lues :', e.message);
+            return res.status(500).json({ success: false, message: 'Erreur serveur' });
+        }
+    }
+
+    /** DELETE /api/notifications/historique/:id */
+    static async supprimer(req, res) {
+        try {
+            const d = destinataire(req);
+            const id = parseInt(req.params.id, 10);
+            if (!id) return res.status(400).json({ success: false, message: 'Notification invalide' });
+            const [r] = await pool.query(`DELETE FROM notifications WHERE ${d.sql} AND id_notification = ?`, [...d.params, id]);
+            if (!r.affectedRows) return res.status(404).json({ success: false, message: 'Notification introuvable' });
+            return res.json({ success: true });
+        } catch (e) {
+            console.error('❌ [Notifications] suppression :', e.message);
+            return res.status(500).json({ success: false, message: 'Erreur serveur' });
+        }
+    }
+
+    /** DELETE /api/notifications/historique — vide l'historique du compte connecté */
+    static async vider(req, res) {
+        try {
+            const d = destinataire(req);
+            const [r] = await pool.query(`DELETE FROM notifications WHERE ${d.sql}`, d.params);
+            return res.json({ success: true, supprimees: r.affectedRows });
+        } catch (e) {
+            console.error('❌ [Notifications] vider :', e.message);
+            return res.status(500).json({ success: false, message: 'Erreur serveur' });
+        }
+    }
+
+    /* ============================================================
+       TÉLÉPHONES
+       ============================================================ */
     /** POST /api/notifications/appareils  { jeton, plateforme } */
     static async enregistrer(req, res) {
         try {

@@ -10,4 +10,11 @@ router.delete('/appareils', authenticateToken, NotificationController.retirer);
 router.post('/test', authenticateToken, NotificationController.tester);
 router.post('/test-resume', authenticateToken, NotificationController.testerResume);
 
+// Historique des notifications reçues (chacun ne voit que les siennes)
+router.get('/historique', authenticateToken, NotificationController.historique);
+router.get('/historique/non-lues', authenticateToken, NotificationController.nonLues);
+router.post('/historique/lues', authenticateToken, NotificationController.marquerLues);
+router.delete('/historique/:id', authenticateToken, NotificationController.supprimer);
+router.delete('/historique', authenticateToken, NotificationController.vider);
+
 export default router;

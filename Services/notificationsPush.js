@@ -10,6 +10,9 @@
 //   4. Nouvelle vente : dès qu'une vente est enregistrée (ordinateur, téléphone d'un employé…).
 //      Le téléphone qui a fait la vente n'est pas prévenu (il a déjà sa confirmation).
 //
+// Chaque notification est aussi gardée dans la table notifications (historique visible
+// dans l'application, même si elle a été effacée du téléphone ou si le téléphone était éteint).
+//
 // Chaque envoi est noté dans push_envois (clé unique) : rien n'est envoyé deux fois,
 // même si le serveur redémarre ou tourne en plusieurs exemplaires.
 import https from 'https';
@@ -94,6 +97,46 @@ export async function envoyer(jetons, { titre, texte, donnees = {} }) {
     return { envoyes };
 }
 
+/* ============================================================
+   HISTORIQUE (table notifications)
+   ============================================================ */
+const coupe = (v, max) => String(v ?? '').slice(0, max);
+
+/**
+ * Garde une notification dans l'historique de chaque destinataire.
+ * destinataires : [{ type_compte: 'utilisateur' | 'employe', id_employe }]
+ * Renvoie l'identifiant de la première ligne (pour la marquer lue quand on la touche).
+ * Ne fait jamais échouer l'envoi.
+ */
+export async function garder(id_utilisateur, destinataires, { titre, texte, donnees = {} }) {
+    try {
+        const vus = new Set();
+        const lignes = [];
+        for (const d of destinataires) {
+            const type = d.type_compte === 'employe' ? 'employe' : 'utilisateur';
+            const idEmp = type === 'employe' ? Number(d.id_employe) || null : null;
+            if (type === 'employe' && !idEmp) continue;
+            const k = `${type}:${idEmp}`;
+            if (vus.has(k)) continue;
+            vus.add(k);
+            lignes.push([id_utilisateur, type, idEmp, coupe(titre, 150), coupe(texte, 500),
+                donnees.type ? coupe(donnees.type, 30) : null, donnees.ecran ? coupe(donnees.ecran, 255) : null]);
+        }
+        if (!lignes.length) return null;
+        const [r] = await pool.query(
+            'INSERT INTO notifications (id_utilisateur, type_compte, id_employe, titre, texte, type, ecran) VALUES ?',
+            [lignes]
+        );
+        return r.insertId || null;
+    } catch (e) {
+        console.warn('⚠️ [Push] historique :', e.message);
+        return null;
+    }
+}
+
+const PATRON = [{ type_compte: 'utilisateur' }];
+const employes = (ids) => [...new Set((ids || []).map(Number).filter(Boolean))].map((id) => ({ type_compte: 'employe', id_employe: id }));
+
 /** Jetons actifs des téléphones du patron d'une boutique. */
 async function jetonsPatron(id_utilisateur) {
     const [rows] = await pool.query(
@@ -106,9 +149,12 @@ async function jetonsPatron(id_utilisateur) {
 
 /** Envoie au patron ; renvoie le nombre de téléphones atteints. */
 export async function envoyerAuPatron(id_utilisateur, message, jetonExclu = null) {
+    // Gardée dans l'historique d'abord : le patron la retrouve dans l'application
+    const id = await garder(id_utilisateur, PATRON, message);
     const jetons = (await jetonsPatron(id_utilisateur)).filter((j) => j !== jetonExclu);
     if (!jetons.length) return 0;
-    const { envoyes } = await envoyer(jetons, message);
+    const donnees = id ? { ...(message.donnees || {}), id_notification: id } : message.donnees;
+    const { envoyes } = await envoyer(jetons, { ...message, donnees });
     return envoyes;
 }
 
@@ -297,15 +343,17 @@ async function jetonsEmployes(id_utilisateur, ids) {
 export function notifierRetourAValider(id_utilisateur, retour, { auteur = null, idsValideurs = [], jetonExclu = null } = {}) {
     if (!retour) return;
     (async () => {
-        const jetons = [...(await jetonsPatron(id_utilisateur)), ...(await jetonsEmployes(id_utilisateur, idsValideurs))]
-            .filter((j, i, t) => j !== jetonExclu && t.indexOf(j) === i);
-        if (!jetons.length) return;
         const client = retour.nomclient ? ` · ${retour.nomclient}` : '';
-        await envoyer(jetons, {
+        const message = {
             titre: 'Retour à valider',
             texte: `${retour.numero_retour} : ${fcfa(retour.montant_total)}${client}${auteur ? ` · demandé par ${auteur}` : ''}.`,
             donnees: { ecran: `/retours-clients?retour=${retour.id_retour_client}`, type: 'retour_a_valider' },
-        });
+        };
+        await garder(id_utilisateur, [...PATRON, ...employes(idsValideurs)], message);
+        const jetons = [...(await jetonsPatron(id_utilisateur)), ...(await jetonsEmployes(id_utilisateur, idsValideurs))]
+            .filter((j, i, t) => j !== jetonExclu && t.indexOf(j) === i);
+        if (!jetons.length) return;
+        await envoyer(jetons, message);
     })().catch((e) => console.warn('[Push] retour à valider :', e.message));
 }
 
@@ -313,16 +361,18 @@ export function notifierRetourAValider(id_utilisateur, retour, { auteur = null, 
 export function notifierDecisionRetour(id_utilisateur, retour, { approuve, par = null } = {}) {
     if (!retour?.id_employe_auteur) return;
     (async () => {
-        const jetons = await jetonsEmployes(id_utilisateur, [retour.id_employe_auteur]);
-        if (!jetons.length) return;
         const rendu = num(retour.montant_rendu ?? retour.especes);
-        await envoyer(jetons, {
+        const message = {
             titre: approuve ? 'Retour validé' : 'Retour refusé',
             texte: approuve
                 ? `${retour.numero_retour}${par ? ` validé par ${par}` : ' validé'}.${rendu > 0.009 ? ` Rendez ${fcfa(rendu)} au client.` : ''}`
                 : `${retour.numero_retour}${par ? ` refusé par ${par}` : ' refusé'}.${retour.motif_refus ? ` ${retour.motif_refus}` : ''}`,
             donnees: { ecran: `/retours-clients?retour=${retour.id_retour_client}`, type: 'retour_decision' },
-        });
+        };
+        const id = await garder(id_utilisateur, employes([retour.id_employe_auteur]), message);
+        const jetons = await jetonsEmployes(id_utilisateur, [retour.id_employe_auteur]);
+        if (!jetons.length) return;
+        await envoyer(jetons, id ? { ...message, donnees: { ...message.donnees, id_notification: id } } : message);
     })().catch((e) => console.warn('[Push] décision retour :', e.message));
 }
 
@@ -352,6 +402,8 @@ export async function tourDeVerification(maintenant = new Date()) {
             `DELETE FROM push_envois
               WHERE (cle LIKE 'resume:%' OR cle LIKE 'abo:%') AND date_envoi < NOW() - INTERVAL 60 DAY`
         );
+        // Historique : on garde 90 jours
+        await pool.query('DELETE FROM notifications WHERE date_creation < NOW() - INTERVAL 90 DAY');
     } catch (e) {
         console.warn('⚠️ [Push] vérification :', e.message);
     } finally {
@@ -369,4 +421,4 @@ export function demarrerNotificationsPush() {
     console.log(' [Push] Notifications push actives (vérification toutes les 10 min)');
 }
 
-export default { envoyer, envoyerAuPatron, verifierStock, envoyerResume, verifierAbonnement, notifierVente, notifierRetourAValider, notifierDecisionRetour, demarrerNotificationsPush };
+export default { envoyer, envoyerAuPatron, garder, verifierStock, envoyerResume, verifierAbonnement, notifierVente, notifierRetourAValider, notifierDecisionRetour, demarrerNotificationsPush };
