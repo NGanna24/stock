@@ -148,7 +148,7 @@ class Employe {
                     e.photo_url, e.date_embauche, e.quartier,
                     e.id_magasin, r.nom AS role_nom, r.id_role,
                     e.role_personnalise, pr.libelle AS role_libelle,
-                    m.ville AS magasin_ville
+                    m.ville AS magasin_ville, m.nom_commercial AS magasin_nom
              FROM employes e
              JOIN roles r ON e.id_role = r.id_role
              LEFT JOIN magasins m ON e.id_magasin = m.id_magasin
@@ -385,4 +385,4 @@ static async update(id, id_utilisateur, data) {
     }
 }
 
-export default Employe;
+export default Employe;

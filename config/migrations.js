@@ -38,6 +38,10 @@ async function cleExiste(conn, table, contrainte) {
 }
 
 const COLONNES = [
+    // ---------- Caisse obligatoire avant de vendre (réglage du magasin, activé par défaut) ----------
+    ['magasins', 'caisse_obligatoire', 'TINYINT(1) NOT NULL DEFAULT 1'],
+    // ---------- Photo ou PDF du reçu d'une dépense (fichier rangé hors du dossier public) ----------
+    ['depenses', 'recu', 'VARCHAR(255) NULL'],
     // ---------- Retours clients validés par le patron ----------
     // effets_appliques : 1 = stock / facture / espèces déjà passés (tous les anciens retours)
     ['retours_clients', 'effets_appliques', 'TINYINT(1) NOT NULL DEFAULT 1'],

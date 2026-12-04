@@ -17,6 +17,8 @@ const responsables = exigeAction('caisse.historique');
 router.get('/courante', equipe, CaisseController.courante);
 router.post('/ouvrir', equipe, CaisseController.ouvrir);
 router.get('/historique', responsables, CaisseController.historique);
+router.get('/reglage', equipe, CaisseController.reglage);
+router.put('/reglage', equipe, CaisseController.definirReglage); // le patron seulement (vérifié dans le contrôleur)
 router.post('/:id/cloturer', equipe, CaisseController.cloturer);
 router.get('/:id', responsables, CaisseController.detail);
 

@@ -1,5 +1,8 @@
 // controllers/DepenseController.js
+import fs from 'fs';
+import path from 'path';
 import Depense, { CategorieDepense } from '../models/Depense.js';
+import { DOSSIER_RECUS_DEPENSES, typeRecu, supprimerRecu } from '../middleware/uploadRecuDepense.js';
 
 const sendError = (res, error, fallback) => {
     console.error('❌', error);
@@ -19,6 +22,7 @@ const filtres = (q) => ({
     id_categorie: q.id_categorie,
     mode_paiement: q.mode_paiement,
     search: q.search,
+    recu: q.recu, // 'avec' | 'sans'
 });
 
 /**
@@ -87,9 +91,10 @@ class DepenseController {
     /* POST /api/depenses */
     static async create(req, res) {
         try {
-            const d = await Depense.create(req.body || {}, req.workspaceId);
+            const d = await Depense.create(req.body || {}, req.workspaceId, req.file?.filename || null);
             res.status(201).json({ success: true, message: 'Dépense enregistrée', data: d });
         } catch (error) {
+            if (req.file) supprimerRecu(req.file.filename); // rien n'est enregistré : on n'empile pas de fichier orphelin
             sendError(res, error, "Erreur lors de l'enregistrement de la dépense");
         }
     }
@@ -111,9 +116,15 @@ class DepenseController {
     /* PUT /api/depenses/:id */
     static async update(req, res) {
         try {
-            const d = await Depense.update(parseInt(req.params.id, 10) || 0, req.body || {}, req.workspaceId);
+            const id = parseInt(req.params.id, 10) || 0;
+            let d = await Depense.update(id, req.body || {}, req.workspaceId);
+            if (req.file) {
+                supprimerRecu(await Depense.definirRecu(id, req.workspaceId, req.file.filename));
+                d = await Depense.findById(id, req.workspaceId);
+            }
             res.json({ success: true, message: 'Dépense modifiée', data: d });
         } catch (error) {
+            if (req.file) supprimerRecu(req.file.filename);
             sendError(res, error, 'Erreur lors de la modification de la dépense');
         }
     }
@@ -121,10 +132,47 @@ class DepenseController {
     /* DELETE /api/depenses/:id   (admin uniquement) */
     static async remove(req, res) {
         try {
-            await Depense.delete(parseInt(req.params.id, 10) || 0, req.workspaceId);
+            supprimerRecu(await Depense.delete(parseInt(req.params.id, 10) || 0, req.workspaceId));
             res.json({ success: true, message: 'Dépense supprimée' });
         } catch (error) {
             sendError(res, error, 'Erreur lors de la suppression de la dépense');
+        }
+    }
+
+    /* GET /api/depenses/:id/recu  → le fichier du reçu (photo ou PDF), seulement pour ce magasin */
+    static async recu(req, res) {
+        try {
+            const nom = await Depense.nomRecu(parseInt(req.params.id, 10) || 0, req.workspaceId);
+            const chemin = nom && path.join(DOSSIER_RECUS_DEPENSES, path.basename(nom));
+            if (!chemin || !fs.existsSync(chemin)) return res.status(404).json({ success: false, message: 'Reçu introuvable' });
+            res.setHeader('Content-Type', typeRecu(nom));
+            res.setHeader('Cache-Control', 'private, no-store');
+            fs.createReadStream(chemin).pipe(res);
+        } catch (error) {
+            sendError(res, error, 'Erreur lors du chargement du reçu');
+        }
+    }
+
+    /* POST /api/depenses/:id/recu  (multipart « recu ») → joindre ou remplacer le reçu */
+    static async joindreRecu(req, res) {
+        try {
+            if (!req.file) return res.status(400).json({ success: false, message: 'Choisissez une photo ou un PDF du reçu' });
+            const ancien = await Depense.definirRecu(parseInt(req.params.id, 10) || 0, req.workspaceId, req.file.filename);
+            supprimerRecu(ancien);
+            res.json({ success: true, message: ancien ? 'Reçu remplacé' : 'Reçu ajouté' });
+        } catch (error) {
+            if (req.file) supprimerRecu(req.file.filename);
+            sendError(res, error, "Erreur lors de l'enregistrement du reçu");
+        }
+    }
+
+    /* DELETE /api/depenses/:id/recu */
+    static async retirerRecu(req, res) {
+        try {
+            supprimerRecu(await Depense.definirRecu(parseInt(req.params.id, 10) || 0, req.workspaceId, null));
+            res.json({ success: true, message: 'Reçu retiré' });
+        } catch (error) {
+            sendError(res, error, 'Erreur lors du retrait du reçu');
         }
     }
 

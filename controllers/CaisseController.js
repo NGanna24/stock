@@ -22,9 +22,39 @@ class CaisseController {
     /* GET /api/caisse/courante */
     static async courante(req, res) {
         try {
-            res.json({ success: true, data: await Caisse.getCourante(req.workspaceId) });
+            const [data, obligatoire] = await Promise.all([
+                Caisse.getCourante(req.workspaceId),
+                Caisse.estObligatoire(req.workspaceId),
+            ]);
+            res.json({ success: true, data: { ...data, obligatoire } });
         } catch (error) {
             sendError(res, error, "Erreur lors du chargement de la caisse");
+        }
+    }
+
+    /* GET /api/caisse/reglage  → { obligatoire } */
+    static async reglage(req, res) {
+        try {
+            res.json({ success: true, data: { obligatoire: await Caisse.estObligatoire(req.workspaceId) } });
+        } catch (error) {
+            sendError(res, error, 'Erreur lors du chargement du réglage de la caisse');
+        }
+    }
+
+    /* PUT /api/caisse/reglage  { obligatoire }   (le patron seulement) */
+    static async definirReglage(req, res) {
+        try {
+            if (req.user?.type === 'employe') {
+                return res.status(403).json({ success: false, message: 'Seul le propriétaire du magasin peut changer ce réglage' });
+            }
+            const obligatoire = await Caisse.definirObligatoire(req.workspaceId, !!req.body?.obligatoire);
+            res.json({
+                success: true,
+                message: obligatoire ? 'Les ventes demandent maintenant une caisse ouverte' : 'Les ventes sont possibles sans caisse ouverte',
+                data: { obligatoire },
+            });
+        } catch (error) {
+            sendError(res, error, "Erreur lors de l'enregistrement du réglage de la caisse");
         }
     }
 

@@ -1,5 +1,6 @@
 // controllers/CommandeVenteController.js
 import { peut, permissionsDe, prixDuCatalogueSiInterdit } from '../utils/permissions.js';
+import Caisse from '../models/Caisse.js';
 import CommandeVente from '../models/CommandeVente.js';
 
 import Produit from '../models/Produit.js';
@@ -25,6 +26,15 @@ class CommandeVenteController {
                 mode_paiement, 
                 date_echeance,
             } = req.body;
+
+            // Caisse obligatoire (réglage du magasin, activé par défaut) : pas de vente sans caisse ouverte.
+            // Les ventes faites hors ligne passent par la synchronisation (HorsLigne) et ne sont pas bloquées.
+            try {
+                await Caisse.exigerOuverte(req.workspaceId);
+            } catch (e) {
+                if (e.code === 'CAISSE_FERMEE') return res.status(409).json({ success: false, code: e.code, message: e.message });
+                throw e;
+            }
 
             // Prix : sans le droit de le modifier, le prix du catalogue s'applique (réglé par le propriétaire)
             await permissionsDe(req);
@@ -621,4 +631,4 @@ static async searchClients(req, res) {
 }
 }
 
-export default CommandeVenteController;
+export default CommandeVenteController;

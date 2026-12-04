@@ -33,7 +33,7 @@ export const MODULES = [
     { id: 'clients', libelle: 'Clients', groupe: 'Ventes et clients' },
     { id: 'caisse', libelle: 'Caisse', groupe: 'Ventes et clients' },
     { id: 'factures', libelle: 'Factures', groupe: 'Ventes et clients' },
-    { id: 'relances', libelle: 'Relances clients', groupe: 'Ventes et clients' },
+    { id: 'relances', libelle: 'Clients qui doivent', groupe: 'Ventes et clients' },
     { id: 'recettes', libelle: 'Recettes', groupe: 'Ventes et clients' },
     { id: 'depenses', libelle: 'Dépenses', groupe: 'Ventes et clients' },
     { id: 'retours-clients', libelle: 'Retours clients', groupe: 'Ventes et clients' },

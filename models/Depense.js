@@ -44,11 +44,12 @@ const SELECT_DEPENSE = `
            DATE_FORMAT(d.date_depense, '%Y-%m-%d') AS date_depense,
            d.libelle, d.montant, d.id_categorie_depense, d.mode_paiement,
            d.reference, d.note, d.date_creation,
+           (d.recu IS NOT NULL) AS a_recu,
            c.nom AS categorie_nom
       FROM depenses d
       LEFT JOIN categories_depenses c ON c.id_categorie_depense = d.id_categorie_depense`;
 
-const cast = (r) => ({ ...r, montant: parseFloat(r.montant) || 0 });
+const cast = (r) => ({ ...r, montant: parseFloat(r.montant) || 0, a_recu: !!Number(r.a_recu) });
 
 class Depense {
     /* ============================================================
@@ -71,6 +72,8 @@ class Depense {
             clauses.push('d.mode_paiement = ?');
             params.push(f.mode_paiement);
         }
+        if (f.recu === 'sans') clauses.push('d.recu IS NULL');
+        if (f.recu === 'avec') clauses.push('d.recu IS NOT NULL');
         if (f.search && String(f.search).trim()) {
             const like = `%${String(f.search).trim().replace(/[%_\\]/g, '\\$&')}%`;
             clauses.push('(d.libelle LIKE ? OR d.reference LIKE ? OR d.note LIKE ?)');
@@ -214,13 +217,13 @@ class Depense {
     /* ============================================================
        CRÉER / MODIFIER / SUPPRIMER
        ============================================================ */
-    static async create(data, id_utilisateur) {
+    static async create(data, id_utilisateur, recu = null) {
         const v = await this._valider(data, id_utilisateur);
         const [result] = await pool.execute(
             `INSERT INTO depenses
-                (id_utilisateur, date_depense, libelle, montant, id_categorie_depense, mode_paiement, reference, note)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            [id_utilisateur, v.date_depense, v.libelle, v.montant, v.id_categorie_depense, v.mode_paiement, v.reference, v.note]
+                (id_utilisateur, date_depense, libelle, montant, id_categorie_depense, mode_paiement, reference, note, recu)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [id_utilisateur, v.date_depense, v.libelle, v.montant, v.id_categorie_depense, v.mode_paiement, v.reference, v.note, recu]
         );
         return this.findById(result.insertId, id_utilisateur);
     }
@@ -275,13 +278,37 @@ class Depense {
         return this.findById(id_depense, id_utilisateur);
     }
 
+    /** Supprime la dépense ; renvoie le nom du fichier du reçu à effacer (ou null). */
     static async delete(id_depense, id_utilisateur) {
+        const recu = await this.nomRecu(id_depense, id_utilisateur);
         const [r] = await pool.execute(
             `DELETE FROM depenses WHERE id_depense = ? AND id_utilisateur = ?`,
             [id_depense, id_utilisateur]
         );
         if (r.affectedRows === 0) throw fail('Dépense introuvable', 404);
-        return true;
+        return recu;
+    }
+
+    /* ============================================================
+       REÇU (photo ou PDF, facultatif)
+       ============================================================ */
+    static async nomRecu(id_depense, id_utilisateur) {
+        const [rows] = await pool.execute(
+            'SELECT recu FROM depenses WHERE id_depense = ? AND id_utilisateur = ?',
+            [id_depense, id_utilisateur]
+        );
+        if (!rows.length) throw fail('Dépense introuvable', 404);
+        return rows[0].recu || null;
+    }
+
+    /** Joint, remplace (nom) ou retire (null) le reçu ; renvoie l'ancien fichier à effacer. */
+    static async definirRecu(id_depense, id_utilisateur, nom) {
+        const ancien = await this.nomRecu(id_depense, id_utilisateur);
+        await pool.execute(
+            'UPDATE depenses SET recu = ? WHERE id_depense = ? AND id_utilisateur = ?',
+            [nom || null, id_depense, id_utilisateur]
+        );
+        return ancien && ancien !== nom ? ancien : null;
     }
 
     /* ============================================================

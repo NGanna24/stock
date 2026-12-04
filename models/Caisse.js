@@ -131,6 +131,33 @@ class Caisse {
     }
 
     /* ============================================================
+       CAISSE OBLIGATOIRE AVANT DE VENDRE (réglage du magasin)
+       ============================================================ */
+    /** true par défaut : seul le patron peut désactiver l'obligation (Paramètres). */
+    static async estObligatoire(id_utilisateur) {
+        const [rows] = await pool.execute(
+            'SELECT caisse_obligatoire FROM magasins WHERE id_utilisateur = ? ORDER BY id_magasin LIMIT 1',
+            [id_utilisateur]
+        );
+        return rows.length ? !!Number(rows[0].caisse_obligatoire) : true;
+    }
+
+    static async definirObligatoire(id_utilisateur, obligatoire) {
+        await pool.execute('UPDATE magasins SET caisse_obligatoire = ? WHERE id_utilisateur = ?', [obligatoire ? 1 : 0, id_utilisateur]);
+        return this.estObligatoire(id_utilisateur);
+    }
+
+    /** Refuse la vente si la caisse doit être ouverte et ne l'est pas (erreur 409, code CAISSE_FERMEE). */
+    static async exigerOuverte(id_utilisateur) {
+        if (!(await this.estObligatoire(id_utilisateur))) return;
+        if (await this._ouverte(pool, id_utilisateur)) return;
+        throw Object.assign(
+            new Error("La caisse n'est pas ouverte. Ouvrez la caisse avant d'enregistrer une vente."),
+            { statusCode: 409, code: 'CAISSE_FERMEE' }
+        );
+    }
+
+    /* ============================================================
        LECTURE
        ============================================================ */
     static async _ouverte(db, id_utilisateur, lock = false) {

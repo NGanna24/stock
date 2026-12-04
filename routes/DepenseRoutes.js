@@ -8,6 +8,7 @@
 import express from 'express';
 import DepenseController from '../controllers/DepenseController.js';
 import { authenticateToken } from '../middleware/middleware.js';
+import { uploadRecuDepense } from '../middleware/uploadRecuDepense.js';
 
 const router = express.Router();
 
@@ -38,9 +39,12 @@ router.post('/lot', ...lecture, DepenseController.createLot);
 
 // CRUD
 router.get('/', ...lecture, DepenseController.list);
-router.post('/', ...lecture, DepenseController.create);
+router.post('/', ...lecture, uploadRecuDepense, DepenseController.create);
+router.get('/:id/recu', ...lecture, DepenseController.recu);
+router.post('/:id/recu', ...lecture, uploadRecuDepense, DepenseController.joindreRecu);
+router.delete('/:id/recu', ...lecture, DepenseController.retirerRecu);
 router.get('/:id', ...lecture, DepenseController.getById);
-router.put('/:id', ...lecture, DepenseController.update);
+router.put('/:id', ...lecture, uploadRecuDepense, DepenseController.update);
 router.delete('/:id', ...admin, DepenseController.remove);
 
 export default router;
