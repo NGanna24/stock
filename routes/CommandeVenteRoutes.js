@@ -3,6 +3,7 @@ import express from 'express';
 import CommandeVenteController from '../controllers/CommandeVenteController.js';
 import { authenticateToken } from '../middleware/middleware.js';
 import { exigeAction } from '../utils/permissions.js';
+import VenteAttenteController from '../controllers/VenteAttenteController.js';
 
 const router = express.Router();
 
@@ -12,6 +13,14 @@ router.get('/stats', authenticateToken, CommandeVenteController.getStats);
 
 // ==================== ROUTES D'EXPORT ====================
 router.get('/export', authenticateToken, CommandeVenteController.export);
+
+// ==================== VENTES EN ATTENTE ====================
+// Paniers pas encore encaissés, repris plus tard (avant les routes /:id)
+router.get('/attente', authenticateToken, VenteAttenteController.liste);
+router.get('/attente/:id', authenticateToken, VenteAttenteController.detail);
+router.post('/attente', authenticateToken, VenteAttenteController.enregistrer);
+router.put('/attente/:id', authenticateToken, VenteAttenteController.enregistrer);
+router.delete('/attente/:id', authenticateToken, VenteAttenteController.supprimer);
 
 // ==================== ROUTES PAR TÉLÉPHONE ====================
 router.get('/telephone/:telephone', authenticateToken, CommandeVenteController.getByTelephone);
@@ -38,4 +47,4 @@ router.get('/:id', authenticateToken, CommandeVenteController.getById);
 router.post('/', authenticateToken, CommandeVenteController.create);
 router.delete('/:id', authenticateToken, exigeAction('ventes.annuler'), CommandeVenteController.delete);
 
-export default router;
+export default router;

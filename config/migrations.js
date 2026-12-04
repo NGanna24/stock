@@ -450,6 +450,26 @@ CREATE TABLE IF NOT EXISTS push_envois (
 // Historique des notifications : chaque notification envoyée au téléphone est gardée ici,
 // pour la retrouver dans l'application même si elle a été effacée du téléphone
 // (nouvelle table, aucune table existante n'est touchée)
+// Ventes mises en attente : panier pas encore encaissé, repris plus tard
+// (un client part chercher l'argent, on sert le suivant). Visibles par toute la boutique.
+const TABLE_VENTES_ATTENTE = `
+CREATE TABLE IF NOT EXISTS ventes_attente (
+    id_vente_attente INT AUTO_INCREMENT PRIMARY KEY,
+    id_utilisateur INT NOT NULL,
+    id_employe INT NULL,
+    auteur VARCHAR(150) NULL,
+    nomclient VARCHAR(150) NULL,
+    telephone VARCHAR(30) NULL,
+    nb_lignes INT NOT NULL DEFAULT 0,
+    montant DECIMAL(15,2) NOT NULL DEFAULT 0,
+    contenu MEDIUMTEXT NOT NULL,
+    date_creation DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    date_maj DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_vente_attente_boutique (id_utilisateur, date_maj),
+    CONSTRAINT fk_vente_attente_utilisateur FOREIGN KEY (id_utilisateur)
+        REFERENCES utilisateurs(id_utilisateur) ON DELETE CASCADE
+)`;
+
 const TABLE_NOTIFICATIONS = `
 CREATE TABLE IF NOT EXISTS notifications (
     id_notification INT AUTO_INCREMENT PRIMARY KEY,
@@ -551,6 +571,7 @@ export async function executerMigrations(pool) {
         await conn.query(TABLE_APPAREILS_PUSH);
         await conn.query(TABLE_PUSH_ENVOIS);
         await conn.query(TABLE_NOTIFICATIONS);
+        await conn.query(TABLE_VENTES_ATTENTE);
         if (!(await colonneExiste(conn, 'produits', 'id_emplacement_magasin'))) {
             await conn.query('ALTER TABLE produits ADD COLUMN id_emplacement_magasin INT NULL');
             await conn.query('ALTER TABLE produits ADD INDEX idx_produit_emplacement (id_emplacement_magasin)');
