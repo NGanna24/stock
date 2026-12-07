@@ -1,5 +1,6 @@
 // models/MagasinAdmin.js
 import { pool } from '../config/db.js';
+import { oublierSuspensions } from '../utils/suspension.js';
 
 function safeInt(value, def, min = 1, max = 5000) {
     const n = parseInt(value, 10);
@@ -248,6 +249,8 @@ class MagasinAdmin {
             `UPDATE magasins SET actif = ? WHERE id_magasin = ?`,
             [actif ? 1 : 0, id_magasin]
         );
+        // Effet immédiat sur la connexion du patron et de ses employés
+        oublierSuspensions();
         return result.affectedRows > 0;
     }
 
@@ -266,4 +269,4 @@ class MagasinAdmin {
     
 }
 
-export default MagasinAdmin;
+export default MagasinAdmin;

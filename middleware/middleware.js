@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import Utilisateur from '../models/Utilisateur.js';
 import Employe from '../models/Employe.js';
 import { secretJwt } from '../utils/securite.js';
+import { boutiqueSuspendue, CODE_SUSPENDU, MESSAGE_SUSPENDU } from '../utils/suspension.js';
 
 /**
  * ============================================================
@@ -99,6 +100,15 @@ export const authenticateToken = (req, res, next) => {
                     return res.status(403).json({
                         success: false,
                         message: 'Compte désactivé'
+                    });
+                }
+
+                // Boutique désactivée par le Super Admin : patron et employés sont déconnectés
+                if (await boutiqueSuspendue(id_workspace)) {
+                    return res.status(401).json({
+                        success: false,
+                        code: CODE_SUSPENDU,
+                        message: MESSAGE_SUSPENDU
                     });
                 }
 

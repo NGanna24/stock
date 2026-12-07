@@ -12,6 +12,7 @@ import {
     signerJeton, minutesDeBlocage, noterEchec, effacerEchecs, versionSession, revoquerSessions, MAX_ESSAIS, BLOCAGE_MINUTES,
 } from '../utils/securite.js';
 import { demanderSuppression, dateEffacement } from '../Services/SuppressionCompte.js';
+import { boutiqueSuspendue, CODE_SUSPENDU, MESSAGE_SUSPENDU } from '../utils/suspension.js';
 
 const DEFAULT_COUNTRY = 'CI'; // Pays par défaut pour parser les numéros locaux
 
@@ -405,6 +406,13 @@ class UtilisateurController {
                 });
             }
             await effacerEchecs(type, idCompte);
+
+            // Boutique désactivée par le Super Admin (abonnement non payé…) : pas de connexion
+            const idBoutique = type === 'utilisateur' ? user.id_utilisateur : (user.id_patron || user.id_utilisateur);
+            if (await boutiqueSuspendue(idBoutique)) {
+                console.log('💥 [LOGIN] ÉCHEC → boutique désactivée (patron', idBoutique, ')');
+                return res.status(403).json({ success: false, code: CODE_SUSPENDU, message: MESSAGE_SUSPENDU });
+            }
 
             // ============================================================
             // GÉNÉRATION DU TOKEN
