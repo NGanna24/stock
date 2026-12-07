@@ -572,6 +572,15 @@ export async function executerMigrations(pool) {
         await conn.query(TABLE_PUSH_ENVOIS);
         await conn.query(TABLE_NOTIFICATIONS);
         await conn.query(TABLE_VENTES_ATTENTE);
+        // Statut des produits remis d'accord avec le stock (inventaires, sorties, retours
+        // ne le mettaient pas à jour) : rupture à 0, disponible au-dessus
+        {
+            const [r] = await conn.query(
+                `UPDATE produits SET statut = IF(quantite_stock <= 0, 'rupture', 'disponible')
+                  WHERE statut <> IF(quantite_stock <= 0, 'rupture', 'disponible') OR statut IS NULL`
+            );
+            if (r.affectedRows) console.log(` [Migration] statut corrigé pour ${r.affectedRows} produit(s)`);
+        }
         if (!(await colonneExiste(conn, 'produits', 'id_emplacement_magasin'))) {
             await conn.query('ALTER TABLE produits ADD COLUMN id_emplacement_magasin INT NULL');
             await conn.query('ALTER TABLE produits ADD INDEX idx_produit_emplacement (id_emplacement_magasin)');

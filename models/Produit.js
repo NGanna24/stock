@@ -388,7 +388,7 @@ static async findDuplicate({
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.id_utilisateur = ?
-               AND (p.statut = 'rupture' OR p.quantite_stock <= p.quantite_minimale)
+               AND (p.quantite_stock <= 0 OR p.quantite_stock <= p.quantite_minimale)
              ORDER BY p.nom ASC`,
             [id_utilisateur]
         );
@@ -510,7 +510,7 @@ static async findByModele(modeleNom, id_utilisateur) {
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.statut = ?
+             WHERE IF(p.quantite_stock <= 0, 'rupture', 'disponible') = ?
                AND p.id_utilisateur = ?
              ORDER BY p.nom ASC`,
             [statut, id_utilisateur]
@@ -840,8 +840,8 @@ static async findByModele(modeleNom, id_utilisateur) {
         const [rows] = await pool.execute(
             `SELECT
                 COUNT(*) as total,
-                SUM(CASE WHEN statut = 'disponible' THEN 1 ELSE 0 END) as disponibles,
-                SUM(CASE WHEN statut = 'rupture' THEN 1 ELSE 0 END) as rupture,
+                SUM(CASE WHEN quantite_stock > 0 THEN 1 ELSE 0 END) as disponibles,
+                SUM(CASE WHEN quantite_stock <= 0 THEN 1 ELSE 0 END) as rupture,
                 SUM(CASE WHEN quantite_stock <= quantite_minimale
                           AND quantite_stock > 0 THEN 1 ELSE 0 END) as stock_bas
              FROM produits
@@ -916,9 +916,11 @@ static async filter(filters, id_utilisateur) {
         params.push(filters.fournisseur);
     }
 
-    if (filters.statut) {
-        conditions.push('p.statut = ?');
-        params.push(filters.statut);
+    // État du stock lu sur la quantité (le statut enregistré peut être en retard)
+    if (filters.statut === 'rupture') {
+        conditions.push('p.quantite_stock <= 0');
+    } else if (filters.statut === 'disponible') {
+        conditions.push('p.quantite_stock > 0');
     }
 
     if (filters.stockMin !== undefined && filters.stockMin !== '') {
