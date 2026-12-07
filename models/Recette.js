@@ -26,7 +26,7 @@ const jourISO = (d) => {
 
 /** Statut d'une facture d'après ce qui a été payé (même règle que l'encaissement d'une vente). */
 const statutDepuis = (paye, total) => {
-    if (paye >= total - 0.009 && total > 0) return 'payee';
+    if (paye >= total - 0.999 && total > 0) return 'payee'; // reste < 1 FCFA = payée
     if (paye > 0.009) return 'partiellement_payee';
     return 'en_attente';
 };
@@ -207,8 +207,8 @@ class Recette {
             );
             const total = num(f.montant_total);
             const reste = num(total - num(paye));
-            if (reste <= 0.009) throw erreur(`La facture ${f.numero_facture} est déjà entièrement payée`);
-            if (montant > reste + 0.009) {
+            if (reste < 1) throw erreur(`La facture ${f.numero_facture} est déjà entièrement payée`);
+            if (montant > reste + 0.999) {
                 throw erreur(`Le montant dépasse ce qui reste à payer sur ${f.numero_facture} (${reste.toLocaleString('fr-FR')} FCFA)`);
             }
 

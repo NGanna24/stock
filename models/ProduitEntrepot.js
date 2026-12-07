@@ -416,6 +416,13 @@ class ProduitEntrepot {
             setIfDefined("id_fournisseur",    data.id_fournisseur,    (v) => v || null);
             setIfDefined("prix_achat",        data.prix_achat,        (v) => parseFloat(v) || 0);
             setIfDefined("prix_vente",        data.prix_vente,        (v) => parseFloat(v) || 0);
+            // Quantité non touchée dans le formulaire (= valeur à l'ouverture) : on garde le stock
+            // actuel, qui a pu bouger entre-temps (transfert, réception), au lieu de l'écraser
+            if (data.quantite_stock !== undefined && data.quantite_stock_initiale !== undefined
+                && data.quantite_stock_initiale !== null && data.quantite_stock_initiale !== ''
+                && Math.abs((parseFloat(data.quantite_stock) || 0) - (parseFloat(data.quantite_stock_initiale) || 0)) < 0.0001) {
+                data = { ...data, quantite_stock: undefined };
+            }
             setIfDefined("quantite_stock",    data.quantite_stock,    (v) => parseFloat(v) || 0);
             setIfDefined("quantite_minimale", data.quantite_minimale, (v) => parseFloat(v) || 0);
             setIfDefined("quantite_maximale", data.quantite_maximale, (v) => parseFloat(v) || 0);

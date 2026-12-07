@@ -373,6 +373,11 @@ class RetourFournisseur {
                          lc.motif_retour, lc.etat_produit, lc.notes_ligne]
                     );
 
+                    // Le stock du magasin baisse (MouvementStock ne fait que l'historique)
+                    await connection.execute(
+                        `UPDATE produits SET quantite_stock = quantite_stock - ? WHERE id_produit = ? AND id_utilisateur = ?`,
+                        [lc.quantite, lc.id_produit, id_utilisateur]
+                    );
                     await MouvementStock.enregistrer({
                         id_produit: lc.id_produit,
                         type_mouvement: 'sortie',
@@ -599,6 +604,12 @@ class RetourFournisseur {
                      typeReference, retour.id_retour, `${libelle} ${retour.numero_retour}`]
                 );
             } else if (l.id_produit) {
+                // Le stock du magasin remonte (MouvementStock ne fait que l'historique)
+                const [maj] = await connection.execute(
+                    `UPDATE produits SET quantite_stock = quantite_stock + ? WHERE id_produit = ? AND id_utilisateur = ?`,
+                    [l.quantite, l.id_produit, id_utilisateur]
+                );
+                if (!maj.affectedRows) continue; // produit supprimé depuis
                 await MouvementStock.enregistrer({
                     id_produit: l.id_produit,
                     type_mouvement: 'entree',
@@ -686,4 +697,4 @@ class RetourFournisseur {
     }
 }
 
-export default RetourFournisseur;
+export default RetourFournisseur;

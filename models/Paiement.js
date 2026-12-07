@@ -300,7 +300,7 @@ class Paiement {
             if (montantNum <= 0) {
                 throw new Error('Le montant doit être supérieur à 0');
             }
-            if (montantNum > montantDu) {
+            if (montantNum > montantDu + 0.999) { // moins de 1 FCFA d'écart : accepté
                 throw new Error(`Le montant (${montant}) dépasse le montant dû (${montantDu})`);
             }
 
@@ -328,7 +328,7 @@ class Paiement {
             // Mettre à jour le statut de la facture
             const nouveauTotalPaye = totalPaye + montantNum;
             let nouveauStatut = 'en_attente';
-            if (nouveauTotalPaye >= montantFacture) {
+            if (nouveauTotalPaye >= montantFacture - 0.999) { // reste < 1 FCFA = payée
                 nouveauStatut = 'payee';
             } else if (nouveauTotalPaye > 0) {
                 nouveauStatut = 'partiellement_payee';
@@ -409,7 +409,7 @@ class Paiement {
             const montantFacture = parseFloat(factureRows[0].montant_total) || 0;
 
             let nouveauStatut = 'en_attente';
-            if (totalPaye >= montantFacture) {
+            if (totalPaye >= montantFacture - 0.999 && montantFacture > 0) { // reste < 1 FCFA = payée
                 nouveauStatut = 'payee';
             } else if (totalPaye > 0) {
                 nouveauStatut = 'partiellement_payee';
@@ -515,4 +515,4 @@ class Paiement {
     }
 }
 
-export default Paiement;
+export default Paiement;

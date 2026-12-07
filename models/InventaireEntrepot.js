@@ -202,21 +202,26 @@ class InventaireEntrepot {
         if (inv.statut !== 'en_cours') throw fail("Cet inventaire n'est plus ouvert au comptage", 409);
 
         const [rows] = await pool.execute(
-            `SELECT id_ligne_entrepot, quantite_theorique FROM inventaire_lignes_entrepot
-              WHERE id_ligne_entrepot = ? AND id_inventaire_entrepot = ?`,
-            [id_ligne, id_inventaire]
+            `SELECT l.id_ligne_entrepot, l.quantite_theorique, pe.quantite_stock
+               FROM inventaire_lignes_entrepot l
+               LEFT JOIN produits_entrepot pe ON pe.id_produit_entrepot = l.id_produit_entrepot AND pe.id_entrepot = ?
+              WHERE l.id_ligne_entrepot = ? AND l.id_inventaire_entrepot = ?`,
+            [id_entrepot, id_ligne, id_inventaire]
         );
         if (!rows.length) throw fail('Ligne introuvable', 404);
 
-        const theorique = num(rows[0].quantite_theorique);
+        // Théorique = stock au moment du comptage (transferts, réceptions depuis le début)
+        const theorique = rows[0].quantite_stock !== null && rows[0].quantite_stock !== undefined
+            ? round2(rows[0].quantite_stock)
+            : num(rows[0].quantite_theorique);
         const reelle = conforme ? theorique : round2(quantite_base);
         if (!Number.isFinite(reelle) || reelle < 0) throw fail('Quantité invalide');
 
         await pool.execute(
             `UPDATE inventaire_lignes_entrepot
-                SET quantite_reelle = ?, ecart = ?, notes = ?, date_scannage = NOW()
+                SET quantite_theorique = ?, quantite_reelle = ?, ecart = ?, notes = ?, date_scannage = NOW()
               WHERE id_ligne_entrepot = ?`,
-            [reelle, round2(reelle - theorique), notes ? String(notes).slice(0, 500) : null, id_ligne]
+            [theorique, reelle, round2(reelle - theorique), notes ? String(notes).slice(0, 500) : null, id_ligne]
         );
         return { reelle, ecart: round2(reelle - theorique) };
     }
@@ -271,8 +276,12 @@ class InventaireEntrepot {
                     [l.id_produit_entrepot, id_entrepot]
                 );
                 if (!p) continue;
+                // L'écart compté s'applique au stock ACTUEL : ce qui a bougé après le comptage
+                // (transfert, réception) n'est pas effacé
                 const avant = round2(p.quantite_stock);
-                const apres = round2(l.quantite_reelle);
+                const ecartCompte = round2(num(l.quantite_reelle) - num(l.quantite_theorique));
+                if (ecartCompte === 0) continue;
+                const apres = Math.max(0, round2(avant + ecartCompte));
                 if (avant === apres) continue;
 
                 await conn.execute(
@@ -321,4 +330,4 @@ class InventaireEntrepot {
     }
 }
 
-export default InventaireEntrepot;
+export default InventaireEntrepot;

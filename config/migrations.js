@@ -581,6 +581,23 @@ export async function executerMigrations(pool) {
             );
             if (r.affectedRows) console.log(` [Migration] statut corrigé pour ${r.affectedRows} produit(s)`);
         }
+        // Et la base le tient à jour elle-même à chaque changement de stock, quelle que soit
+        // l'opération (vente, inventaire, retour, transfert, correction…)
+        try {
+            await conn.query('DROP TRIGGER IF EXISTS produits_statut_insert');
+            await conn.query('DROP TRIGGER IF EXISTS produits_statut_update');
+            await conn.query(
+                `CREATE TRIGGER produits_statut_insert BEFORE INSERT ON produits FOR EACH ROW
+                 SET NEW.statut = IF(NEW.quantite_stock <= 0, 'rupture', 'disponible')`
+            );
+            await conn.query(
+                `CREATE TRIGGER produits_statut_update BEFORE UPDATE ON produits FOR EACH ROW
+                 SET NEW.statut = IF(NEW.quantite_stock <= 0, 'rupture', 'disponible')`
+            );
+        } catch (e) {
+            // Droits insuffisants sur certains serveurs : les écrans lisent déjà l'état sur la quantité
+            console.warn(' [Migration] statut automatique des produits non installé :', e.message);
+        }
         if (!(await colonneExiste(conn, 'produits', 'id_emplacement_magasin'))) {
             await conn.query('ALTER TABLE produits ADD COLUMN id_emplacement_magasin INT NULL');
             await conn.query('ALTER TABLE produits ADD INDEX idx_produit_emplacement (id_emplacement_magasin)');

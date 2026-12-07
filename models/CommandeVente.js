@@ -335,6 +335,8 @@ await connection.execute(
             // ============================================================
             // 5. MISE À JOUR MONTANT TOTAL
             // ============================================================
+            // FCFA : pas de centimes (une remise en % peut en créer)
+            montant_total = Math.round(montant_total);
             await connection.execute(
                 `UPDATE commandes_vente SET montant_total = ?
                  WHERE id_commande = ? AND id_utilisateur = ?`,
@@ -765,7 +767,7 @@ await connection.execute(
             if (parseFloat(montant) <= 0) {
                 throw new Error('Le montant du paiement doit être supérieur à 0');
             }
-            if (parseFloat(montant) > soldeRestant) {
+            if (parseFloat(montant) > soldeRestant + 0.999) { // moins de 1 FCFA d'écart : accepté
                 throw new Error(`Le paiement (${montant}) dépasse le solde restant (${soldeRestant})`);
             }
 
@@ -791,7 +793,7 @@ await connection.execute(
 
             const nouveauTotalPaye = totalPaye + parseFloat(montant);
             let nouveauStatut = 'en_attente';
-            if (nouveauTotalPaye >= montantFacture) {
+            if (nouveauTotalPaye >= montantFacture - 0.999) { // reste < 1 FCFA = payée
                 nouveauStatut = 'payee';
             } else if (nouveauTotalPaye > 0) {
                 nouveauStatut = 'partiellement_payee';
@@ -1146,4 +1148,4 @@ static async searchClientsHistorique(query, id_utilisateur, limit = 10) {
 }
 }
 
-export default CommandeVente;
+export default CommandeVente;

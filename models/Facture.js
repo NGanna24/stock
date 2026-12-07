@@ -43,12 +43,12 @@ class Facture {
                         DATE_FORMAT(f.date_echeance, '%d/%m/%Y') AS date_echeance_formatee,
                         CASE
                             WHEN f.statut = 'annulee' THEN 'annulee'
-                            WHEN (f.montant_total - COALESCE(p.total_paye, 0)) <= 0 AND f.montant_total > 0 THEN 'payee'
+                            WHEN (f.montant_total - COALESCE(p.total_paye, 0)) < 1 AND f.montant_total > 0 THEN 'payee'
                             WHEN COALESCE(p.total_paye, 0) > 0
-                                 AND (f.montant_total - COALESCE(p.total_paye, 0)) > 0 THEN 'partiellement_payee'
+                                 AND (f.montant_total - COALESCE(p.total_paye, 0)) >= 1 THEN 'partiellement_payee'
                             WHEN f.date_echeance IS NOT NULL
                                  AND f.date_echeance < CURDATE()
-                                 AND (f.montant_total - COALESCE(p.total_paye, 0)) > 0 THEN 'en_retard'
+                                 AND (f.montant_total - COALESCE(p.total_paye, 0)) >= 1 THEN 'en_retard'
                             ELSE COALESCE(f.statut, 'en_attente')
                         END AS statut_effectif
                     FROM factures_vente f
@@ -81,7 +81,7 @@ class Facture {
             if (filters.statut) {
                 if (filters.statut === 'impayees') {
                     // Toutes les factures non annulées avec reste à payer
-                    query += ` AND statut != 'annulee' AND reste_a_payer > 0`;
+                    query += ` AND statut != 'annulee' AND reste_a_payer >= 1`;
                 } else {
                     query += ` AND statut_effectif = ?`;
                     params.push(filters.statut);
@@ -579,4 +579,4 @@ class Facture {
     }
 }
 
-export default Facture;
+export default Facture;

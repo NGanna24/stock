@@ -477,7 +477,7 @@ class RetourClient {
             if (f2) {
                 const reste = (parseFloat(f2.montant_total) || 0) - (parseFloat(f2.regle) || 0);
                 const regle = parseFloat(f2.regle) || 0;
-                const statutFacture = reste <= 0.009 ? 'payee' : regle > 0.009 ? 'partiellement_payee' : 'en_attente';
+                const statutFacture = reste < 1 ? 'payee' : regle > 0.009 ? 'partiellement_payee' : 'en_attente';
                 await connection.execute(
                     `UPDATE factures_vente SET statut = ? WHERE id_facture = ? AND id_utilisateur = ? AND statut <> 'annulee'`,
                     [statutFacture, commande.id_facture, id_utilisateur]
@@ -849,7 +849,7 @@ class RetourClient {
                     const regle = parseFloat(f2.regle) || 0;
                     await connection.execute(
                         'UPDATE factures_vente SET statut = ? WHERE id_facture = ? AND id_utilisateur = ?',
-                        [reste <= 0.009 ? 'payee' : regle > 0.009 ? 'partiellement_payee' : 'en_attente', retour.id_facture, id_utilisateur]
+                        [reste < 1 ? 'payee' : regle > 0.009 ? 'partiellement_payee' : 'en_attente', retour.id_facture, id_utilisateur]
                     );
                 }
             }
@@ -910,4 +910,4 @@ class RetourClient {
     }
 }
 
-export default RetourClient;
+export default RetourClient;

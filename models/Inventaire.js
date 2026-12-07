@@ -170,23 +170,29 @@ class Inventaire {
             }
 
             const [ligneRows] = await connection.execute(
-                `SELECT quantite_theorique FROM inventaire_lignes
-                 WHERE id_ligne = ? AND id_inventaire = ?`,
-                [id_ligne, id_inventaire]
+                `SELECT il.quantite_theorique, p.quantite_stock
+                   FROM inventaire_lignes il
+                   LEFT JOIN produits p ON p.id_produit = il.id_produit AND p.id_utilisateur = ?
+                  WHERE il.id_ligne = ? AND il.id_inventaire = ?`,
+                [id_utilisateur, id_ligne, id_inventaire]
             );
             if (ligneRows.length === 0) throw new Error('Ligne d\'inventaire non trouvée');
 
-            const theorique = parseFloat(ligneRows[0].quantite_theorique) || 0;
+            // Théorique = stock au moment du comptage (des ventes ont pu avoir lieu depuis le début)
+            const theorique = ligneRows[0].quantite_stock !== null && ligneRows[0].quantite_stock !== undefined
+                ? parseFloat(ligneRows[0].quantite_stock) || 0
+                : parseFloat(ligneRows[0].quantite_theorique) || 0;
             const ecart = theorique - qteReelle;
 
             await connection.execute(
                 `UPDATE inventaire_lignes
-                 SET quantite_reelle = ?,
+                 SET quantite_theorique = ?,
+                     quantite_reelle = ?,
                      ecart = ?,
                      notes = COALESCE(?, notes),
                      date_scannage = NOW()
                  WHERE id_ligne = ?`,
-                [qteReelle, ecart, notes, id_ligne]
+                [theorique, qteReelle, ecart, notes, id_ligne]
             );
 
             await connection.commit();
@@ -229,22 +235,27 @@ class Inventaire {
                 if (isNaN(qteReelle) || qteReelle < 0) continue;
 
                 const [lRows] = await connection.execute(
-                    `SELECT quantite_theorique FROM inventaire_lignes
-                     WHERE id_ligne = ? AND id_inventaire = ?`,
-                    [id_ligne, id_inventaire]
+                    `SELECT il.quantite_theorique, p.quantite_stock
+                       FROM inventaire_lignes il
+                       LEFT JOIN produits p ON p.id_produit = il.id_produit AND p.id_utilisateur = ?
+                      WHERE il.id_ligne = ? AND il.id_inventaire = ?`,
+                    [id_utilisateur, id_ligne, id_inventaire]
                 );
                 if (lRows.length === 0) continue;
 
-                const theorique = parseFloat(lRows[0].quantite_theorique) || 0;
+                // Théorique = stock au moment du comptage
+                const theorique = lRows[0].quantite_stock !== null && lRows[0].quantite_stock !== undefined
+                    ? parseFloat(lRows[0].quantite_stock) || 0
+                    : parseFloat(lRows[0].quantite_theorique) || 0;
                 const ecart = theorique - qteReelle;
 
                 await connection.execute(
                     `UPDATE inventaire_lignes
-                     SET quantite_reelle = ?, ecart = ?,
+                     SET quantite_theorique = ?, quantite_reelle = ?, ecart = ?,
                          notes = COALESCE(?, notes),
                          date_scannage = NOW()
                      WHERE id_ligne = ?`,
-                    [qteReelle, ecart, notes, id_ligne]
+                    [theorique, qteReelle, ecart, notes, id_ligne]
                 );
                 count++;
             }
@@ -303,21 +314,31 @@ class Inventaire {
                 const reelle = parseFloat(ligne.quantite_reelle) || 0;
                 const ecart = theorique - reelle;
 
+                // Écart nul : le stock ne bouge pas (il a pu changer depuis le comptage avec des ventes,
+                // le remettre au chiffre compté effacerait ces ventes du stock)
+                if (Math.abs(ecart) < 0.0001) continue;
+
+                // Sinon on applique l'écart compté au stock ACTUEL (ventes faites après le comptage gardées)
+                const [stockRows] = await connection.execute(
+                    `SELECT quantite_stock FROM produits WHERE id_produit = ? AND id_utilisateur = ? FOR UPDATE`,
+                    [ligne.id_produit, id_utilisateur]
+                );
+                if (!stockRows.length) continue; // produit supprimé depuis
+                const actuel = parseFloat(stockRows[0].quantite_stock) || 0;
+                const nouvelle = Math.max(0, actuel - ecart);
                 await connection.execute(
                     `UPDATE produits
                      SET quantite_stock = ?,
                          statut = CASE WHEN ? > 0 THEN 'disponible' ELSE 'rupture' END
                      WHERE id_produit = ? AND id_utilisateur = ?`,
-                    [reelle, reelle, ligne.id_produit, id_utilisateur]
+                    [nouvelle, nouvelle, ligne.id_produit, id_utilisateur]
                 );
 
-                if (ecart === 0) continue;
-
-                const quantiteAjustement = -ecart;
+                const quantiteAjustement = nouvelle - actuel;
 
                 const [prodRows] = await connection.execute(
-                    `SELECT prix_achat FROM produits WHERE id_produit = ?`,
-                    [ligne.id_produit]
+                    `SELECT prix_achat FROM produits WHERE id_produit = ? AND id_utilisateur = ?`,
+                    [ligne.id_produit, id_utilisateur]
                 );
                 const prixAchat = parseFloat(prodRows[0]?.prix_achat) || 0;
                 valeurEcartTotal += Math.abs(ecart) * prixAchat;
@@ -334,8 +355,8 @@ class Inventaire {
                         refAjust,
                         ligne.id_produit,
                         quantiteAjustement,
-                        theorique,
-                        reelle,
+                        actuel,
+                        nouvelle,
                         `Ajustement suite à inventaire ${inventaire.reference} (écart: ${ecart})`
                     ]
                 );
@@ -663,4 +684,4 @@ class Inventaire {
     }
 }
 
-export default Inventaire;
+export default Inventaire;

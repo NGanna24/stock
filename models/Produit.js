@@ -1,6 +1,19 @@
 // models/Produit.js
 import { pool } from '../config/db.js';
 
+/**
+ * Recherche par mots : chaque mot doit se trouver dans l'un des champs
+ * (« piston cd110 » trouve « Piston » du modèle « CD110 »). Les accents et
+ * majuscules sont déjà ignorés par la base (collation unicode_ci).
+ */
+function rechercheParMots(texte, champs) {
+    const mots = String(texte || '').trim().split(/\s+/).filter(Boolean).slice(0, 8);
+    if (!mots.length) return { sql: '', params: [] };
+    const sql = mots.map(() => `(${champs.map((c) => `${c} LIKE ?`).join(' OR ')})`).join(' AND ');
+    const params = mots.flatMap((m) => champs.map(() => `%${m}%`));
+    return { sql: `(${sql})`, params };
+}
+
 class Produit {
     /**
      * ============================================================
@@ -249,6 +262,7 @@ static async findDuplicate({
         if (!id_utilisateur) {
             throw new Error('id_utilisateur requis pour search');
         }
+        const mots = rechercheParMots(keyword, ['p.nom', 'p.description', 'f.nom', 'md.nom', 'm.nom', 'c.nom']);
 
         const [rows] = await pool.execute(
             `SELECT p.*,
@@ -265,11 +279,9 @@ static async findDuplicate({
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.id_utilisateur = ?
-               AND (p.nom LIKE ?
-                    OR p.description LIKE ?
-                    OR f.nom LIKE ?)
+               AND ${mots.sql || '1=1'}
              ORDER BY p.nom ASC`,
-            [id_utilisateur, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`]
+            [id_utilisateur, ...mots.params]
         );
         return rows;
     }
@@ -429,6 +441,8 @@ static async findByModele(modeleNom, id_utilisateur) {
     if (!id_utilisateur) {
         throw new Error('id_utilisateur requis pour findByModele');
     }
+    // Recherche de la vente : nom, modèle, marque (mots dans n'importe quel ordre)
+    const mots = rechercheParMots(modeleNom, ['p.nom', 'md.nom', 'm.nom', 'p.description']);
 
     const [rows] = await pool.execute(
         `SELECT p.*,
@@ -445,9 +459,9 @@ static async findByModele(modeleNom, id_utilisateur) {
          LEFT JOIN unites u ON p.id_unite = u.id_unite
          LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
          WHERE p.id_utilisateur = ?
-           AND (md.nom LIKE ? OR p.nom LIKE ?)
+           AND ${mots.sql || '1=1'}
          ORDER BY p.nom ASC`,
-        [id_utilisateur, `%${modeleNom}%`, `%${modeleNom}%`]
+        [id_utilisateur, ...mots.params]
     );
 
     // ✅ AJOUT : Charger les unités de vente
@@ -607,8 +621,7 @@ static async findByModele(modeleNom, id_utilisateur) {
             quantite_maximale,
             emplacement,
             rayon,
-            etagere,
-            statut
+            etagere
         } = data;
 
         const [result] = await pool.execute(
@@ -635,7 +648,7 @@ static async findByModele(modeleNom, id_utilisateur) {
                 emplacement,
                 rayon,
                 etagere,
-                statut || 'disponible'
+                (parseFloat(quantite_stock) || 0) <= 0 ? 'rupture' : 'disponible' // l'état suit le stock
             ]
         );
 
@@ -676,8 +689,23 @@ static async findByModele(modeleNom, id_utilisateur) {
             emplacement,
             rayon,
             etagere,
-            statut
+            statut: _statutIgnore
         } = data;
+
+        // Stock : la fiche peut avoir été ouverte avant une vente. Si la quantité n'a pas été
+        // touchée dans le formulaire (= valeur à l'ouverture), on garde le stock actuel au lieu
+        // de le remettre à l'ancienne valeur. Une vraie correction est notée dans les mouvements.
+        const [[actuel]] = await pool.execute(
+            'SELECT quantite_stock FROM produits WHERE id_produit = ? AND id_utilisateur = ?',
+            [id, id_utilisateur]
+        );
+        if (!actuel) return false;
+        const stockActuel = parseFloat(actuel.quantite_stock) || 0;
+        const initiale = data.quantite_stock_initiale;
+        const inchange = quantite_stock === undefined || quantite_stock === null || quantite_stock === ''
+            || (initiale !== undefined && initiale !== null && initiale !== ''
+                && Math.abs((parseFloat(quantite_stock) || 0) - (parseFloat(initiale) || 0)) < 0.0001);
+        const nouveauStock = inchange ? stockActuel : (parseFloat(quantite_stock) || 0);
 
         const [result] = await pool.execute(
             `UPDATE produits SET
@@ -708,17 +736,26 @@ static async findByModele(modeleNom, id_utilisateur) {
                 id_unite,
                 prix_achat || 0,
                 prix_vente || 0,
-                quantite_stock || 0,
+                nouveauStock,
                 quantite_minimale || 0,
                 quantite_maximale || 0,
                 emplacement,
                 rayon,
                 etagere,
-                statut || 'disponible',
+                nouveauStock <= 0 ? 'rupture' : 'disponible', // l'état suit toujours le stock
                 id,
                 id_utilisateur
             ]
         );
+
+        if (result.affectedRows && Math.abs(nouveauStock - stockActuel) >= 0.0001) {
+            await pool.execute(
+                `INSERT INTO mouvements_stock (id_utilisateur, id_produit, type_mouvement, quantite,
+                    ancienne_quantite, nouvelle_quantite, type_reference, notes)
+                 VALUES (?, ?, 'ajustement', ?, ?, ?, 'manuel', 'Stock corrigé dans la fiche produit')`,
+                [id_utilisateur, id, nouveauStock - stockActuel, stockActuel, nouveauStock]
+            );
+        }
 
         // Emplacement choisi dans la liste ; absent (ancienne application) = inchangé
         if (data.id_emplacement_magasin !== undefined) {
@@ -741,11 +778,27 @@ static async findByModele(modeleNom, id_utilisateur) {
             throw new Error('id_utilisateur requis pour updateStock');
         }
 
-        const [result] = await pool.execute(
-            `UPDATE produits SET quantite_stock = ?
-             WHERE id_produit = ? AND id_utilisateur = ?`,
-            [quantite, id, id_utilisateur]
+        const [[actuel]] = await pool.execute(
+            'SELECT quantite_stock FROM produits WHERE id_produit = ? AND id_utilisateur = ?',
+            [id, id_utilisateur]
         );
+        if (!actuel) return false;
+        const avant = parseFloat(actuel.quantite_stock) || 0;
+        const apres = parseFloat(quantite) || 0;
+        const [result] = await pool.execute(
+            `UPDATE produits SET quantite_stock = ?, statut = ?
+             WHERE id_produit = ? AND id_utilisateur = ?`,
+            [apres, apres <= 0 ? 'rupture' : 'disponible', id, id_utilisateur]
+        );
+        // Correction manuelle : notée dans les mouvements (sinon l'historique ne colle plus au stock)
+        if (result.affectedRows && Math.abs(apres - avant) >= 0.0001) {
+            await pool.execute(
+                `INSERT INTO mouvements_stock (id_utilisateur, id_produit, type_mouvement, quantite,
+                    ancienne_quantite, nouvelle_quantite, type_reference, notes)
+                 VALUES (?, ?, 'ajustement', ?, ?, ?, 'manuel', 'Correction manuelle du stock')`,
+                [id_utilisateur, id, apres - avant, avant, apres]
+            );
+        }
         return result.affectedRows > 0;
     }
 
@@ -945,23 +998,9 @@ static async filter(filters, id_utilisateur) {
 
     // ---------- Recherche texte (multi-champs) ----------
     if (filters.search && filters.search.trim() !== '') {
-        const searchPattern = `%${filters.search.trim()}%`;
-        conditions.push(`(
-            p.nom LIKE ?
-            OR p.description LIKE ?
-            OR f.nom LIKE ?
-            OR md.nom LIKE ?
-            OR m.nom LIKE ?
-            OR c.nom LIKE ?
-        )`);
-        params.push(
-            searchPattern,  // p.nom
-            searchPattern,  // p.description
-            searchPattern,  // f.nom   (fournisseur)
-            searchPattern,  // md.nom  (modèle)
-            searchPattern,  // m.nom   (marque)
-            searchPattern   // c.nom   (catégorie)
-        );
+        const mots = rechercheParMots(filters.search, ['p.nom', 'p.description', 'f.nom', 'md.nom', 'm.nom', 'c.nom']);
+        conditions.push(mots.sql);
+        params.push(...mots.params);
     }
 
     const whereClause = conditions.length > 0
