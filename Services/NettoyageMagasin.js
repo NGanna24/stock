@@ -38,8 +38,10 @@ async function cible(conn, idMagasin) {
         [idMagasin]
     );
     if (!m) throw fail('Magasin introuvable.', 404);
-    const [e] = await conn.query('SELECT id_entrepot FROM entrepots WHERE id_utilisateur_proprietaire = ?', [m.id_utilisateur]);
-    return { ...m, entrepots: e.map((r) => r.id_entrepot) };
+    const [e] = await conn.query(
+        'SELECT id_entrepot, nom FROM entrepots WHERE id_utilisateur_proprietaire = ? ORDER BY nom', [m.id_utilisateur]
+    );
+    return { ...m, entrepots: e.map((r) => r.id_entrepot), listeEntrepots: e };
 }
 
 const tablesExistantes = async (conn) => {
@@ -65,20 +67,46 @@ function requetesComptage(c) {
         ['ventes', 'Sessions de caisse', 'sessions_caisse', 'id_utilisateur = ?', [u]],
         ['ventes', 'Relances clients', 'relances_clients', 'id_utilisateur = ?', [u]],
         ['depenses', 'Dépenses', 'depenses', 'id_utilisateur = ?', [u]],
-        ['achats', 'Commandes fournisseurs', 'commandes_achat', 'id_utilisateur = ?', [u]],
-        ['achats', 'Réceptions', 'receptions', 'id_utilisateur = ?', [u]],
-        ['achats', 'Retours fournisseurs', 'retours_fournisseurs', 'id_utilisateur = ?', [u]],
+        ['achats', 'Commandes fournisseurs', 'commandes_achat', 'id_utilisateur = ? AND id_entrepot IS NULL', [u]],
+        ['achats', 'Réceptions', 'receptions', 'id_utilisateur = ? AND id_entrepot IS NULL', [u]],
+        ['achats', 'Retours fournisseurs', 'retours_fournisseurs', 'id_utilisateur = ? AND id_entrepot IS NULL', [u]],
         ['achats', 'Paiements aux fournisseurs', 'operations_compte_fournisseur', 'id_utilisateur = ?', [u]],
-        ['achats', 'Transferts', 'transferts_stock', 'id_utilisateur_destination = ? OR id_entrepot_source IN (?)', [u, E]],
+        ['achats', "Transferts reçus d'autres entrepôts", 'transferts_stock', 'id_utilisateur_destination = ? AND id_entrepot_source NOT IN (?)', [u, E]],
         ['achats', 'Inventaires', 'inventaires', 'id_utilisateur = ?', [u]],
-        ['achats', "Inventaires d'entrepôt", 'inventaires_entrepot', 'id_entrepot IN (?)', [E]],
         ['clients', 'Clients', 'clients', 'id_utilisateur = ?', [u]],
         ['journal', "Lignes du journal d'activité", 'journal_activite', 'id_utilisateur = ?', [u]],
         ['stock', 'Mouvements de stock (boutique)', 'mouvements_stock',
             "id_utilisateur = ? AND COALESCE(type_reference, '') NOT IN (?)", [u, ini]],
-        ['stock', "Mouvements de stock (entrepôt)", 'mouvements_entrepot',
-            "id_entrepot IN (?) AND COALESCE(type_reference, '') NOT IN (?)", [E, ini]],
     ];
+}
+
+/** Ce que contient chaque entrepôt du patron (une requête par compteur). */
+const COMPTEURS_ENTREPOT = [
+    ['produits', 'produits_entrepot', 'id_entrepot = ?'],
+    ['mouvements', 'mouvements_entrepot', "id_entrepot = ? AND COALESCE(type_reference, '') NOT IN (?)"],
+    ['entrees', 'entrees_stock_entrepot', 'id_entrepot = ?'],
+    ['sorties', 'sorties_stock_entrepot', 'id_entrepot = ?'],
+    ['ajustements', 'ajustements_stock_entrepot', 'id_entrepot = ?'],
+    ['commandes', 'commandes_achat', 'id_entrepot = ?'],
+    ['receptions', 'receptions', 'id_entrepot = ?'],
+    ['retours', 'retours_fournisseurs', 'id_entrepot = ?'],
+    ['transferts', 'transferts_stock', 'id_entrepot_source = ?'],
+    ['inventaires', 'inventaires_entrepot', 'id_entrepot = ?'],
+];
+
+async function resumeEntrepots(conn, c, tables) {
+    const liste = [];
+    for (const e of c.listeEntrepots) {
+        const compteurs = {};
+        for (const [cle, table, where] of COMPTEURS_ENTREPOT) {
+            if (!tables.has(table)) { compteurs[cle] = 0; continue; }
+            // eslint-disable-next-line no-await-in-loop
+            const [[{ n }]] = await conn.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`, [e.id_entrepot, MOUVEMENTS_INITIAUX]);
+            compteurs[cle] = Number(n);
+        }
+        liste.push({ id_entrepot: e.id_entrepot, nom: e.nom, compteurs });
+    }
+    return liste;
 }
 
 /** GET : ce que contient le magasin, pour choisir quoi effacer. */
@@ -103,6 +131,7 @@ export async function resumeDonneesTest(idMagasin) {
         return {
             magasin: { id_magasin: c.id_magasin, nom: c.nom_commercial, patron: c.nom_patron, nb_entrepots: c.entrepots.length },
             groupes,
+            entrepots: await resumeEntrepots(conn, c, tables),
             gardes: { produits: Number(g.produits), employes: Number(g.employes), fournisseurs: Number(g.fournisseurs) },
         };
     } finally {
@@ -112,10 +141,17 @@ export async function resumeDonneesTest(idMagasin) {
 
 /**
  * Efface les données de test d'un magasin, en une seule transaction (tout ou rien).
- * options : { ventes, depenses, achats, clients, journal : booléens, stock : 'avant' | 'zero' | 'garder' }
+ * options (boutique) : { ventes, depenses, achats, clients, journal : booléens, stock : 'avant' | 'zero' | 'garder' }
  *   - stock 'avant'  : chaque produit retrouve le stock qu'il avait avant sa première opération effacée ;
- *   - stock 'zero'   : tout le stock (boutique et entrepôts du patron) repasse à 0 ;
+ *   - stock 'zero'   : tout le stock de la boutique repasse à 0 ;
  *   - stock 'garder' : le stock et ses mouvements ne changent pas.
+ * options.entrepot (entrepôts du patron, choisis un par un) :
+ *   { ids : [id_entrepot…], achats, transferts, inventaires, produits : booléens, stock : comme ci-dessus }
+ *   - achats      : commandes, réceptions, retours fournisseurs, entrées, sorties et ajustements de l'entrepôt ;
+ *   - transferts  : les transferts partis de l'entrepôt (et leurs sorties) ;
+ *   - inventaires : les inventaires de l'entrepôt ;
+ *   - produits    : tout le catalogue de l'entrepôt (efface aussi tout le reste de l'entrepôt).
+ * Sans options.entrepot (ancienne fenêtre), les entrepôts suivent les choix « achats » et « stock ».
  */
 export async function effacerDonneesTest(idMagasin, options = {}) {
     const o = {
@@ -126,8 +162,21 @@ export async function effacerDonneesTest(idMagasin, options = {}) {
         journal: !!options.journal,
         stock: CHOIX_STOCK.includes(options.stock) ? options.stock : 'garder',
     };
+    const oe = options.entrepot && typeof options.entrepot === 'object' ? options.entrepot : null;
+    const ent = oe
+        ? {
+            ids: Array.isArray(oe.ids) ? [...new Set(oe.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : [],
+            achats: !!oe.achats, transferts: !!oe.transferts, inventaires: !!oe.inventaires, produits: !!oe.produits,
+            stock: CHOIX_STOCK.includes(oe.stock) ? oe.stock : 'garder',
+        }
+        : { ids: null, achats: o.achats, transferts: o.achats, inventaires: o.achats, produits: false, stock: o.stock };
+    // Effacer le catalogue de l'entrepôt efface forcément tout ce qui s'y rattache
+    if (ent.produits) Object.assign(ent, { achats: true, transferts: true, inventaires: true, stock: 'zero' });
+    o.entrepot = ent;
+    const rienEntrepot = !ent.achats && !ent.transferts && !ent.inventaires && !ent.produits && ent.stock === 'garder';
     if (o.clients && !o.ventes) throw fail('Pour effacer les clients, efface aussi les ventes (elles leur sont liées).');
-    if (!o.ventes && !o.depenses && !o.achats && !o.clients && !o.journal && o.stock === 'garder') {
+    if (!o.ventes && !o.depenses && !o.achats && !o.clients && !o.journal && o.stock === 'garder'
+        && (rienEntrepot || (ent.ids && !ent.ids.length))) {
         throw fail('Choisis au moins une chose à effacer.');
     }
 
@@ -138,6 +187,13 @@ export async function effacerDonneesTest(idMagasin, options = {}) {
         const tables = await tablesExistantes(conn);
         const u = c.id_utilisateur;
         const E = listeOuZero(c.entrepots);
+        // Entrepôts à nettoyer : seulement ceux du patron
+        if (ent.ids) {
+            const etrangers = ent.ids.filter((id) => !c.entrepots.includes(id));
+            if (etrangers.length) throw fail("Un des entrepôts choisis n'appartient pas à ce magasin.");
+        }
+        const idsE = ent.ids ? ent.ids : c.entrepots;
+        const S = listeOuZero(idsE);
         const bilan = {};
         const effacer = async (cle, table, where, params) => {
             if (!tables.has(table)) return;
@@ -161,7 +217,17 @@ export async function effacerDonneesTest(idMagasin, options = {}) {
                 [u, ini, u]
             );
             bilan.produits_stock_remis = rb.affectedRows;
-            if (tables.has('mouvements_entrepot') && c.entrepots.length) {
+            await effacer('mouvements_stock', 'mouvements_stock', "id_utilisateur = ? AND COALESCE(type_reference, '') NOT IN (?)", [u, ini]);
+        } else if (o.stock === 'zero') {
+            const [rz] = await conn.query('UPDATE produits SET quantite_stock = 0 WHERE id_utilisateur = ?', [u]);
+            bilan.produits_stock_remis = rz.affectedRows;
+            await effacer('mouvements_stock', 'mouvements_stock', 'id_utilisateur = ?', [u]);
+        }
+
+        // 1 bis. Stock des entrepôts choisis
+        if (idsE.length && ent.stock === 'avant') {
+            const ini = MOUVEMENTS_INITIAUX;
+            if (tables.has('mouvements_entrepot')) {
                 const [re] = await conn.query(
                     `UPDATE produits_entrepot p
                        JOIN (SELECT m.id_produit_entrepot, m.ancienne_quantite
@@ -173,21 +239,15 @@ export async function effacerDonneesTest(idMagasin, options = {}) {
                          ON a.id_produit_entrepot = p.id_produit_entrepot
                         SET p.quantite_stock = GREATEST(COALESCE(a.ancienne_quantite, 0), 0)
                       WHERE p.id_entrepot IN (?)`,
-                    [E, ini, E]
+                    [S, ini, S]
                 );
                 bilan.produits_entrepot_stock_remis = re.affectedRows;
             }
-            await effacer('mouvements_stock', 'mouvements_stock', "id_utilisateur = ? AND COALESCE(type_reference, '') NOT IN (?)", [u, ini]);
-            await effacer('mouvements_entrepot', 'mouvements_entrepot', "id_entrepot IN (?) AND COALESCE(type_reference, '') NOT IN (?)", [E, ini]);
-        } else if (o.stock === 'zero') {
-            const [rz] = await conn.query('UPDATE produits SET quantite_stock = 0 WHERE id_utilisateur = ?', [u]);
-            bilan.produits_stock_remis = rz.affectedRows;
-            if (c.entrepots.length) {
-                const [rze] = await conn.query('UPDATE produits_entrepot SET quantite_stock = 0 WHERE id_entrepot IN (?)', [E]);
-                bilan.produits_entrepot_stock_remis = rze.affectedRows;
-            }
-            await effacer('mouvements_stock', 'mouvements_stock', 'id_utilisateur = ?', [u]);
-            await effacer('mouvements_entrepot', 'mouvements_entrepot', 'id_entrepot IN (?)', [E]);
+            await effacer('mouvements_entrepot', 'mouvements_entrepot', "id_entrepot IN (?) AND COALESCE(type_reference, '') NOT IN (?)", [S, ini]);
+        } else if (idsE.length && ent.stock === 'zero') {
+            const [rze] = await conn.query('UPDATE produits_entrepot SET quantite_stock = 0 WHERE id_entrepot IN (?)', [S]);
+            bilan.produits_entrepot_stock_remis = rze.affectedRows;
+            await effacer('mouvements_entrepot', 'mouvements_entrepot', 'id_entrepot IN (?)', [S]);
         }
 
         // 2. Ventes, caisse, encaissements
@@ -209,20 +269,36 @@ export async function effacerDonneesTest(idMagasin, options = {}) {
 
         // 4. Achats, transferts, inventaires (fournisseurs et comptes fournisseurs gardés)
         if (o.achats) {
-            await effacer('transferts', 'transferts_stock', 'id_utilisateur_destination = ? OR id_entrepot_source IN (?)', [u, E]);
-            await effacer('retours_fournisseurs', 'retours_fournisseurs', 'id_utilisateur = ?', [u]);
-            await effacer('receptions', 'receptions', 'id_utilisateur = ?', [u]);
+            // Transferts reçus d'entrepôts d'autres patrons (ceux des siens : choix de l'entrepôt)
+            await effacer('transferts', 'transferts_stock', 'id_utilisateur_destination = ? AND id_entrepot_source NOT IN (?)', [u, E]);
+            await effacer('retours_fournisseurs', 'retours_fournisseurs', 'id_utilisateur = ? AND id_entrepot IS NULL', [u]);
+            await effacer('receptions', 'receptions', 'id_utilisateur = ? AND id_entrepot IS NULL', [u]);
             await effacer('paiements_fournisseurs', 'paiements_fournisseurs', 'id_utilisateur = ?', [u]);
             await effacer('paiements_fournisseurs', 'operations_compte_fournisseur', 'id_utilisateur = ?', [u]);
             await effacer('paiements_fournisseurs', 'rapprochements_fournisseur', 'id_utilisateur = ?', [u]);
-            await effacer('commandes_achat', 'commandes_achat', 'id_utilisateur = ?', [u]);
+            await effacer('commandes_achat', 'commandes_achat', 'id_utilisateur = ? AND id_entrepot IS NULL', [u]);
             await effacer('entrees_stock', 'entrees_stock', 'id_utilisateur = ?', [u]);
             await effacer('inventaires', 'inventaires', 'id_utilisateur = ?', [u]);
             await effacer('ajustements', 'ajustements_stock', 'id_utilisateur = ?', [u]);
-            await effacer('entrepot', 'entrees_stock_entrepot', 'id_entrepot IN (?)', [E]);
-            await effacer('entrepot', 'sorties_stock_entrepot', 'id_entrepot IN (?)', [E]);
-            await effacer('entrepot', 'ajustements_stock_entrepot', 'id_entrepot IN (?)', [E]);
-            await effacer('inventaires', 'inventaires_entrepot', 'id_entrepot IN (?)', [E]);
+        }
+
+        // 4 bis. Entrepôts choisis
+        if (idsE.length) {
+            if (ent.transferts) {
+                await effacer('entrepot_transferts', 'sorties_stock_entrepot', 'id_entrepot IN (?) AND id_transfert IS NOT NULL', [S]);
+                await effacer('entrepot_transferts', 'transferts_stock', 'id_entrepot_source IN (?)', [S]);
+            }
+            if (ent.achats) {
+                await effacer('entrepot_retours', 'retours_fournisseurs', 'id_entrepot IN (?)', [S]);
+                await effacer('entrepot_receptions', 'receptions', 'id_entrepot IN (?)', [S]);
+                await effacer('entrepot_commandes', 'commandes_achat', 'id_entrepot IN (?)', [S]);
+                await effacer('entrepot_entrees', 'entrees_stock_entrepot', 'id_entrepot IN (?)', [S]);
+                await effacer('entrepot_sorties', 'sorties_stock_entrepot', 'id_entrepot IN (?)', [S]);
+                await effacer('entrepot_ajustements', 'ajustements_stock_entrepot', 'id_entrepot IN (?)', [S]);
+            }
+            if (ent.inventaires) await effacer('entrepot_inventaires', 'inventaires_entrepot', 'id_entrepot IN (?)', [S]);
+            // Le catalogue en dernier : ses unités, mouvements et lignes partent avec lui
+            if (ent.produits) await effacer('entrepot_produits', 'produits_entrepot', 'id_entrepot IN (?)', [S]);
         }
 
         // 5. Clients (après leurs ventes)
