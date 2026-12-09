@@ -10,7 +10,7 @@ import { effacerCompte } from './SuppressionCompte.js';
 
 // Mouvements qui fixent le stock de départ : gardés quand on efface les tests
 const MOUVEMENTS_INITIAUX = ['import', 'stock_initial'];
-export const CHOIX_STOCK = ['avant', 'zero', 'garder'];
+export const CHOIX_STOCK = ['avant', 'zero', 'actuel', 'garder'];
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -144,6 +144,8 @@ export async function resumeDonneesTest(idMagasin) {
  * options (boutique) : { ventes, depenses, achats, clients, journal : booléens, stock : 'avant' | 'zero' | 'garder' }
  *   - stock 'avant'  : chaque produit retrouve le stock qu'il avait avant sa première opération effacée ;
  *   - stock 'zero'   : tout le stock de la boutique repasse à 0 ;
+ *   - stock 'actuel' : le stock d'aujourd'hui est gardé, l'historique des mouvements est effacé et repart
+ *                      d'une seule ligne « Stock de départ » par produit (la quantité actuelle) ;
  *   - stock 'garder' : le stock et ses mouvements ne changent pas.
  * options.entrepot (entrepôts du patron, choisis un par un) :
  *   { ids : [id_entrepot…], achats, transferts, inventaires, produits : booléens, stock : comme ci-dessus }
@@ -222,6 +224,16 @@ export async function effacerDonneesTest(idMagasin, options = {}) {
             const [rz] = await conn.query('UPDATE produits SET quantite_stock = 0 WHERE id_utilisateur = ?', [u]);
             bilan.produits_stock_remis = rz.affectedRows;
             await effacer('mouvements_stock', 'mouvements_stock', 'id_utilisateur = ?', [u]);
+        } else if (o.stock === 'actuel') {
+            await effacer('mouvements_stock', 'mouvements_stock', 'id_utilisateur = ?', [u]);
+            const [rd] = await conn.query(
+                `INSERT INTO mouvements_stock
+                    (id_utilisateur, id_produit, type_mouvement, quantite, ancienne_quantite, nouvelle_quantite, type_reference, notes)
+                 SELECT id_utilisateur, id_produit, 'entree', quantite_stock, 0, quantite_stock, 'stock_initial', 'Stock de départ'
+                   FROM produits WHERE id_utilisateur = ? AND quantite_stock > 0`,
+                [u]
+            );
+            bilan.produits_stock_depart = rd.affectedRows;
         }
 
         // 1 bis. Stock des entrepôts choisis
@@ -248,6 +260,19 @@ export async function effacerDonneesTest(idMagasin, options = {}) {
             const [rze] = await conn.query('UPDATE produits_entrepot SET quantite_stock = 0 WHERE id_entrepot IN (?)', [S]);
             bilan.produits_entrepot_stock_remis = rze.affectedRows;
             await effacer('mouvements_entrepot', 'mouvements_entrepot', 'id_entrepot IN (?)', [S]);
+        } else if (idsE.length && ent.stock === 'actuel') {
+            await effacer('mouvements_entrepot', 'mouvements_entrepot', 'id_entrepot IN (?)', [S]);
+            if (tables.has('mouvements_entrepot')) {
+                const [rde] = await conn.query(
+                    `INSERT INTO mouvements_entrepot
+                        (id_entrepot, id_produit_entrepot, id_utilisateur, type_mouvement, quantite,
+                         ancienne_quantite, nouvelle_quantite, type_reference, notes)
+                     SELECT id_entrepot, id_produit_entrepot, ?, 'entree', quantite_stock, 0, quantite_stock, 'stock_initial', 'Stock de départ'
+                       FROM produits_entrepot WHERE id_entrepot IN (?) AND quantite_stock > 0`,
+                    [u, S]
+                );
+                bilan.produits_entrepot_stock_depart = rde.affectedRows;
+            }
         }
 
         // 2. Ventes, caisse, encaissements
