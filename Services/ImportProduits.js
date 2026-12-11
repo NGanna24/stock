@@ -424,8 +424,18 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
     } else if (aCarton && !(pieces > 1)) {
       erreurs.push('Indique combien de pièces contient 1 carton, sinon Miyo ne peut pas compter les cartons.');
     }
-    if (pieces > 1 && !(n.prix_vente_carton > 0) && (n.prix_achat_carton > 0 || n.stock_cartons > 0)) {
-      alertes.push('Prix de vente du carton manquant : le carton ne sera pas proposé à la vente (le stock en cartons est bien compté).');
+    // Carton : dès qu'on connaît le nombre de pièces, l'unité « Carton » est créée.
+    // Sans prix de carton, on prend prix de la pièce × pièces ; sans aucun prix, il est créé à 0 (à compléter).
+    let carton = null;
+    if (pieces > 1) {
+      const pv = n.prix_vente_carton > 0 ? n.prix_vente_carton : (n.prix_vente > 0 ? n.prix_vente * pieces : 0);
+      const pa = n.prix_achat_carton > 0 ? n.prix_achat_carton : (n.prix_achat || 0) * pieces;
+      if (!(n.prix_vente_carton > 0)) {
+        alertes.push(pv > 0
+          ? `Prix de vente du carton calculé : ${pieces} × ${n.prix_vente} = ${pv}.`
+          : `Carton de ${pieces} pièces créé sans prix : à compléter avant de le vendre.`);
+      }
+      carton = { nom: 'Carton', quantite_base: pieces, prix_vente: pv, prix_achat: pa, auto: true };
     }
 
     // Unités de vente : mêmes règles que le formulaire (nom, quantité de base > 0, prix de vente > 0)
@@ -443,10 +453,7 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
       }
     }
     // Ancienne fiche : carton et prix de gros deviennent des unités de vente
-    if (pieces > 1 && n.prix_vente_carton > 0) {
-      unitesVente.push({ nom: 'Carton', quantite_base: pieces, prix_vente: n.prix_vente_carton,
-        prix_achat: n.prix_achat_carton || (n.prix_achat || 0) * pieces, auto: true });
-    }
+    if (carton) unitesVente.push(carton);
     if (n.prix_gros > 0) unitesVente.push({ nom: 'Gros', quantite_base: 1, prix_vente: n.prix_gros, prix_achat: n.prix_achat || 0, auto: true });
     const nomsUV = unitesVente.map((u) => normaliser(u.nom));
     if (new Set(nomsUV).size < nomsUV.length) erreurs.push('Deux unités de vente portent le même nom.');
@@ -493,12 +500,15 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
         etat = 'existe';
         if (mettreAJour) {
           // On ne remplace jamais une valeur par une case vide
-          const cv = (pieces > 1 && n.prix_vente_carton > 0) ? { q: pieces, pv: n.prix_vente_carton, pa: n.prix_achat_carton || (n.prix_achat || 0) * pieces } : null;
-          const carton = cartons.get(ex.id_produit);
+          const cv = carton ? { q: carton.quantite_base, pv: carton.prix_vente, pa: carton.prix_achat } : null;
+          const cartonEx = cartons.get(ex.id_produit);
           if (n.prix_achat > 0 && Number(ex.prix_achat) !== n.prix_achat) changements.push(`prix d'achat ${Number(ex.prix_achat) || 0} → ${n.prix_achat}`);
           if (n.prix_vente > 0 && Number(ex.prix_vente) !== n.prix_vente) changements.push(`prix de vente ${Number(ex.prix_vente) || 0} → ${n.prix_vente}`);
-          if (cv && (!carton || Number(carton.quantite_base) !== cv.q || Number(carton.prix_vente) !== cv.pv || Number(carton.prix_achat) !== cv.pa)) {
-            changements.push(carton ? `carton ${Number(carton.quantite_base)} pièces à ${Number(carton.prix_vente)} → ${cv.q} pièces à ${cv.pv}` : `carton ajouté : ${cv.q} pièces à ${cv.pv}`);
+          // Un carton sans prix ne remplace jamais un carton existant ; il est ajouté s'il manque
+          if (cv && !cartonEx) {
+            changements.push(`carton ajouté : ${cv.q} pièces${cv.pv > 0 ? ` à ${cv.pv}` : ' (prix à compléter)'}`);
+          } else if (cv && cv.pv > 0 && (Number(cartonEx.quantite_base) !== cv.q || Number(cartonEx.prix_vente) !== cv.pv || Number(cartonEx.prix_achat) !== cv.pa)) {
+            changements.push(`carton ${Number(cartonEx.quantite_base)} pièces à ${Number(cartonEx.prix_vente)} → ${cv.q} pièces à ${cv.pv}`);
           }
           if (changements.length) {
             etat = 'maj';
@@ -778,8 +788,10 @@ export async function importer({ lignes, id_fournisseur, id_unite, id_categorie,
         const [uvs] = await cnx.execute(`SELECT ${TP.idUv} AS id, nom FROM ${TP.unites} WHERE ${TP.id} = ?`, [l.id_produit_existant]);
         const ex = uvs.find((u) => normaliser(u.nom) === 'carton');
         if (ex) {
-          await cnx.execute(`UPDATE ${TP.unites} SET quantite_base = ?, prix_vente = ?, prix_achat = ?, actif = TRUE WHERE ${TP.idUv} = ?`,
-            [carton.quantite_base, carton.prix_vente, carton.prix_achat || 0, ex.id]);
+          if (carton.prix_vente > 0) {
+            await cnx.execute(`UPDATE ${TP.unites} SET quantite_base = ?, prix_vente = ?, prix_achat = ?, actif = TRUE WHERE ${TP.idUv} = ?`,
+              [carton.quantite_base, carton.prix_vente, carton.prix_achat || 0, ex.id]);
+          }
         } else {
           await cnx.execute(
             `INSERT INTO ${TP.unites} (${TP.id}, nom, quantite_base, prix_vente, prix_achat, est_principal, actif)
