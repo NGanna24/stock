@@ -34,6 +34,7 @@ router.post('/import', authenticateToken, modifierProduits, uploadExcel, ImportP
 router.get('/corbeille', authenticateToken, modifierProduits, ProduitController.getCorbeille);
 router.post('/corbeille', authenticateToken, modifierProduits, ProduitController.mettreALaCorbeille);
 router.post('/corbeille/restaurer', authenticateToken, modifierProduits, ProduitController.restaurerCorbeille);
+router.post('/corbeille/vider', authenticateToken, modifierProduits, ProduitController.viderCorbeille);
 
 // Routes par statut
 router.get('/rupture', authenticateToken, ProduitController.getProduitsRupture);

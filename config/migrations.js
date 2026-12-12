@@ -41,6 +41,8 @@ const COLONNES = [
     // ---------- Corbeille des produits : supprimer = cacher, on peut remettre ----------
     ['produits', 'supprime_le', 'DATETIME NULL'],
     ['produits', 'supprime_par', 'VARCHAR(150) NULL'],
+    // 1 = sorti de la corbeille (vidée) mais gardé car il figure sur des ventes ou des achats
+    ['produits', 'supprime_definitif', 'TINYINT(1) NOT NULL DEFAULT 0'],
     // ---------- Caisse obligatoire avant de vendre (réglage du magasin, activé par défaut) ----------
     ['magasins', 'caisse_obligatoire', 'TINYINT(1) NOT NULL DEFAULT 1'],
     // ---------- Photo ou PDF du reçu d'une dépense (fichier rangé hors du dossier public) ----------

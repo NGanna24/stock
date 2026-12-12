@@ -790,6 +790,26 @@ try {
 }
 }
 
+/** POST /api/produits/corbeille/vider { ids: [..] } ou { tous: true }, + password du patron */
+static async viderCorbeille(req, res) {
+try {
+    const tous = req.body?.tous === true;
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    if (!tous && ids.length === 0) {
+        return res.status(400).json({ success: false, message: 'Aucun produit choisi' });
+    }
+    if (!(await ProduitController._motDePassePatronOk(req, res))) return;
+    const { effaces, gardes } = await Produit.viderCorbeille({ ids, tous }, req.workspaceId);
+    const total = effaces + gardes;
+    let message = `${total} produit${total > 1 ? 's' : ''} retiré${total > 1 ? 's' : ''} de la corbeille`;
+    if (gardes) message += ` (${gardes} gardé${gardes > 1 ? 's' : ''} en archive car vendu${gardes > 1 ? 's' : ''} ou acheté${gardes > 1 ? 's' : ''} : les factures restent complètes)`;
+    res.json({ success: true, effaces, gardes, message });
+} catch (error) {
+    console.error('❌ Erreur viderCorbeille:', error);
+    res.status(500).json({ success: false, message: 'Erreur lors du vidage de la corbeille' });
+}
+}
+
 /** POST /api/produits/corbeille/restaurer { ids: [..] } ou { tous: true } */
 static async restaurerCorbeille(req, res) {
 try {

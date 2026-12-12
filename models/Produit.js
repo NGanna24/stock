@@ -1050,7 +1050,7 @@ static async filter(filters, id_utilisateur) {
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN categories c ON p.id_categorie = c.id_categorie
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NOT NULL
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NOT NULL AND p.supprime_definitif = 0
              ORDER BY p.supprime_le DESC, p.nom ASC`,
             [id_utilisateur]
         );
@@ -1065,10 +1065,71 @@ static async filter(filters, id_utilisateur) {
         const cond = tous ? '' : ` AND id_produit IN (${liste.map(() => '?').join(',')})`;
         const [r] = await pool.execute(
             `UPDATE produits SET supprime_le = NULL, supprime_par = NULL
-             WHERE id_utilisateur = ? AND supprime_le IS NOT NULL${cond}`,
+             WHERE id_utilisateur = ? AND supprime_le IS NOT NULL AND supprime_definitif = 0${cond}`,
             [id_utilisateur, ...(tous ? [] : liste)]
         );
         return r.affectedRows;
+    }
+
+    /**
+     * Vider la corbeille (ids, ou tous = true).
+     * Un produit qui figure sur une vente, un achat, une réception ou un retour n'est pas effacé
+     * (les factures et bons resteraient sans ligne) : il sort de la corbeille et reste caché pour toujours.
+     * Les autres sont effacés, avec leur stock, leurs mouvements et leurs unités de vente.
+     * → { effaces, gardes }
+     */
+    static async viderCorbeille({ ids = [], tous = false }, id_utilisateur) {
+        if (!id_utilisateur) throw new Error('id_utilisateur requis pour viderCorbeille');
+        const liste = [...new Set((ids || []).map(Number).filter((n) => n > 0))];
+        if (!tous && liste.length === 0) return { effaces: 0, gardes: 0 };
+        const conn = await pool.getConnection();
+        try {
+            await conn.beginTransaction();
+            const cond = tous ? '' : ` AND id_produit IN (${liste.map(() => '?').join(',')})`;
+            const [rows] = await conn.execute(
+                `SELECT id_produit FROM produits
+                 WHERE id_utilisateur = ? AND supprime_le IS NOT NULL AND supprime_definitif = 0${cond}
+                 FOR UPDATE`,
+                [id_utilisateur, ...(tous ? [] : liste)]
+            );
+            const cibles = rows.map((r) => r.id_produit);
+            if (!cibles.length) { await conn.commit(); return { effaces: 0, gardes: 0 }; }
+            const ph = cibles.map(() => '?').join(',');
+            // Documents qui doivent garder leurs lignes
+            const DOCUMENTS = ['ligne_commande_vente', 'ligne_commande_achat', 'reception_lignes', 'retour_lignes', 'retour_client_lignes'];
+            const [tables] = await conn.query(
+                `SELECT TABLE_NAME AS t FROM information_schema.TABLES
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${DOCUMENTS.map(() => '?').join(',')})`,
+                DOCUMENTS
+            );
+            const garder = new Set();
+            for (const { t } of tables) {
+                const [utilises] = await conn.query(
+                    `SELECT DISTINCT id_produit FROM \`${t}\` WHERE id_produit IN (${ph})`, cibles
+                );
+                utilises.forEach((u) => garder.add(Number(u.id_produit)));
+            }
+            const aGarder = cibles.filter((id) => garder.has(Number(id)));
+            const aEffacer = cibles.filter((id) => !garder.has(Number(id)));
+            if (aGarder.length) {
+                await conn.query(
+                    `UPDATE produits SET supprime_definitif = 1 WHERE id_produit IN (${aGarder.map(() => '?').join(',')})`, aGarder
+                );
+            }
+            if (aEffacer.length) {
+                await conn.query(
+                    `DELETE FROM produits WHERE id_utilisateur = ? AND id_produit IN (${aEffacer.map(() => '?').join(',')})`,
+                    [id_utilisateur, ...aEffacer]
+                );
+            }
+            await conn.commit();
+            return { effaces: aEffacer.length, gardes: aGarder.length };
+        } catch (e) {
+            await conn.rollback();
+            throw e;
+        } finally {
+            conn.release();
+        }
     }
 }
 
