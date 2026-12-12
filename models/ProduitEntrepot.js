@@ -3,6 +3,7 @@
 // Catalogue de l'ENTREPÔT : totalement indépendant des produits du magasin.
 // Tables : produits_entrepot + unites_vente_entrepot.
 // Le seul pont avec le magasin est le transfert (transferts_stock).
+import { trouverProduitSemblable } from '../utils/cleProduit.js';
 import { pool } from '../config/db.js';
 import MouvementEntrepot from './MouvementEntrepot.js';
 
@@ -111,28 +112,13 @@ class ProduitEntrepot {
        (nom + marque + modèle, produit actif uniquement)
        ============================================================ */
     static async findDuplicate({ id_entrepot, nom, id_marque = null, id_modele = null, excludeId = null }) {
-        const connection = await pool.getConnection();
-        try {
-            const params = [id_entrepot, nom, id_marque, id_modele];
-            let sql = `
-                SELECT id_produit_entrepot, nom
-                  FROM produits_entrepot
-                 WHERE id_entrepot = ?
-                   AND LOWER(TRIM(nom)) = LOWER(TRIM(?))
-                   AND id_marque <=> ?
-                   AND id_modele <=> ?
-                   AND actif = 1`;
-            if (excludeId) {
-                sql += ` AND id_produit_entrepot <> ?`;
-                params.push(excludeId);
-            }
-            sql += ` LIMIT 1`;
-
-            const [rows] = await connection.execute(sql, params);
-            return rows.length > 0 ? rows[0] : null;
-        } finally {
-            connection.release();
-        }
+        // Même produit malgré majuscules, accents, espaces, tirets ou pluriel
+        const r = await trouverProduitSemblable(pool, {
+            table: 'produits_entrepot', idCol: 'id_produit_entrepot',
+            filtreSql: 'p.id_entrepot = ? AND p.actif = 1', filtreParams: [id_entrepot],
+            nom, idModele: id_modele || null, idMarque: id_marque || null, excludeId,
+        });
+        return r ? { id_produit_entrepot: r.id, nom: r.nom } : null;
     }
 
     /* ============================================================
@@ -246,17 +232,12 @@ class ProduitEntrepot {
             await connection.beginTransaction();
 
             // 1) Anti-doublon scopé entrepôt (produits actifs uniquement)
-            const [dup] = await connection.execute(
-                `SELECT id_produit_entrepot
-                   FROM produits_entrepot
-                  WHERE id_entrepot = ?
-                    AND LOWER(TRIM(nom)) = LOWER(TRIM(?))
-                    AND id_marque <=> ?
-                    AND id_modele <=> ?
-                    AND actif = 1
-                  LIMIT 1`,
-                [id_entrepot, nom, id_marque || null, id_modele || null]
-            );
+            const semblable = await trouverProduitSemblable(connection, {
+                table: 'produits_entrepot', idCol: 'id_produit_entrepot',
+                filtreSql: 'p.id_entrepot = ? AND p.actif = 1', filtreParams: [id_entrepot],
+                nom, idModele: id_modele || null, idMarque: id_marque || null,
+            });
+            const dup = semblable ? [{ id_produit_entrepot: semblable.id }] : [];
             if (dup.length > 0) {
                 const err = new Error(
                     `Un produit nommé "${nom}" existe déjà dans cet entrepôt.`
@@ -375,18 +356,12 @@ class ProduitEntrepot {
                 : actuel.id_modele;
 
             if (nomNormalise) {
-                const [dupRows] = await connection.execute(
-                    `SELECT id_produit_entrepot
-                       FROM produits_entrepot
-                      WHERE id_entrepot = ?
-                        AND LOWER(TRIM(nom)) = LOWER(TRIM(?))
-                        AND id_marque <=> ?
-                        AND id_modele <=> ?
-                        AND actif = 1
-                        AND id_produit_entrepot <> ?
-                      LIMIT 1`,
-                    [id_entrepot, nomNormalise, idMarque, idModele, id_produit_entrepot]
-                );
+                const semblable = await trouverProduitSemblable(connection, {
+                    table: 'produits_entrepot', idCol: 'id_produit_entrepot',
+                    filtreSql: 'p.id_entrepot = ? AND p.actif = 1', filtreParams: [id_entrepot],
+                    nom: nomNormalise, idModele, idMarque, excludeId: id_produit_entrepot,
+                });
+                const dupRows = semblable ? [{ id_produit_entrepot: semblable.id }] : [];
                 if (dupRows.length > 0) {
                     const err = new Error(
                         `Un produit nommé "${nomNormalise}" existe déjà dans cet entrepôt.`

@@ -9,6 +9,7 @@
 //   4. importer()      : crée tous les produits d'un coup (tout ou rien)
 // Rien n'est enregistré avant importer().
 // ============================================================
+import { cleProduit, cleTexte } from '../utils/cleProduit.js';
 import ExcelJS from 'exceljs';
 import { pool } from '../config/db.js';
 import EmplacementMagasin from '../models/EmplacementMagasin.js';
@@ -243,7 +244,8 @@ export async function lireClasseur(buffer) {
 // ------------------------------------------------------------
 // Vérification ligne par ligne (règles du formulaire)
 // ------------------------------------------------------------
-const cle = (nom, modele, marque) => [normaliser(nom), normaliser(modele), normaliser(marque)].join('|');
+// Même produit malgré majuscules, accents, espaces, tirets ou pluriel (utils/cleProduit.js)
+const cle = (nom, modele, marque) => cleProduit(nom, modele, marque);
 
 // Distance d'édition (nombre de lettres à changer) entre deux mots
 function distance(a, b) {
@@ -276,7 +278,7 @@ async function nomsExistants(workspaceId, idEntrepot = null) {
   const lire = async (cle, sql, params = [workspaceId]) => {
     const noms = (await pool.execute(sql, params))[0].map((r) => propre(r.nom)).filter(Boolean);
     originaux[cle] = new Set(noms);
-    return new Set(noms.map(normaliser));
+    return new Set(noms.map(cleTexte));
   };
   return {
     fournisseurs: await lire('fournisseurs', 'SELECT nom FROM fournisseurs WHERE id_utilisateur = ?'),
@@ -546,7 +548,7 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
   const connus = await nomsExistants(workspaceId, lieu.entrepot);
   const nouveaux = (champ, table) => [
     ...new Map(
-      aImporter.map((x) => x[champ]).filter(Boolean).filter((x) => !connus[table].has(normaliser(x))).map((x) => [normaliser(x), x])
+      aImporter.map((x) => x[champ]).filter(Boolean).filter((x) => !connus[table].has(cleTexte(x))).map((x) => [cleTexte(x), x])
     ).values(),
   ];
 
@@ -557,7 +559,7 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
     ['marque', 'marques', 'Marque'], ['modele', 'modeles', 'Modèle'], ['categorie', 'categories', 'Catégorie']]) {
     for (const x of aImporter) {
       const nom = x[champ];
-      if (!nom || connus[table].has(normaliser(nom))) continue;
+      if (!nom || connus[table].has(cleTexte(nom))) continue;
       const proche = [...connus.originaux[table]].find((e) => ressemble(nom, e));
       if (!proche) continue;
       x.messages.push(`${mot} : « ${nom} » n'est pas encore dans Miyo et sera ajouté. Voulais-tu dire « ${proche} » ?`);
@@ -592,7 +594,7 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
       nouveaux_emplacements: [
         ...new Map(
           aImporter.flatMap((x) => [x.emplacement, x.rayon, x.etagere]).filter(Boolean)
-            .filter((x) => !connus.emplacements.has(normaliser(x))).map((x) => [normaliser(x), x])
+            .filter((x) => !connus.emplacements.has(cleTexte(x))).map((x) => [cleTexte(x), x])
         ).values(),
       ],
     },
@@ -650,9 +652,9 @@ export async function importer({ lignes, id_fournisseur, id_unite, id_categorie,
       if (!caches[table]) {
         const [rows] = await cnx.execute(`SELECT ${colId} AS id, nom FROM ${table} WHERE id_utilisateur = ?`, [workspaceId]);
         caches[table] = new Map();
-        for (const r of rows) if (!caches[table].has(normaliser(r.nom))) caches[table].set(normaliser(r.nom), r.id);
+        for (const r of rows) if (!caches[table].has(cleTexte(r.nom))) caches[table].set(cleTexte(r.nom), r.id);
       }
-      const k = normaliser(nom);
+      const k = cleTexte(nom);
       if (caches[table].has(k)) return caches[table].get(k);
       const id = await creer(nom);
       caches[table].set(k, id);

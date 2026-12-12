@@ -9,6 +9,7 @@ import { prochainNumero, prefixeDuMois } from '../utils/numerotation.js';
 import MouvementStock from './MouvementStock.js';
 import CommandeAchat from './CommandeAchat.js';
 import { nomUniteLigne } from '../utils/nomUnite.js';
+import { trouverProduitSemblable } from '../utils/cleProduit.js';
 
 const fail = (message, statusCode = 400) => {
     const err = new Error(message);
@@ -47,7 +48,8 @@ class Reception {
        ============================================================ */
     /**
      * Retrouve (ou crée) dans l'entrepôt le produit correspondant à un produit du magasin.
-     * Correspondance : même nom + marque + modèle (produit actif de l'entrepôt).
+     * Correspondance : même nom + marque + modèle (produit actif de l'entrepôt), sans tenir compte
+     * des majuscules, accents, espaces, tirets ni du pluriel (utils/cleProduit.js).
      * Création : stock 0 (le stock est ajouté par la réception), unités de vente copiées.
      * La ligne de commande est ensuite rattachée au produit d'entrepôt (réceptions suivantes).
      */
@@ -59,14 +61,13 @@ class Reception {
         if (pr.length === 0) throw fail(`Produit ID ${id_produit} non trouvé`, 404);
         const p = pr[0];
 
-        const [ex] = await connection.execute(
-            `SELECT id_produit_entrepot FROM produits_entrepot
-              WHERE id_entrepot = ? AND actif = 1
-                AND LOWER(TRIM(nom)) = LOWER(TRIM(?))
-                AND id_marque <=> ? AND id_modele <=> ?
-              LIMIT 1 FOR UPDATE`,
-            [id_entrepot, p.nom, p.id_marque ?? null, p.id_modele ?? null]
-        );
+        // Même produit dans l'entrepôt malgré majuscules, accents, espaces ou pluriel
+        const semblable = await trouverProduitSemblable(connection, {
+            table: 'produits_entrepot', idCol: 'id_produit_entrepot',
+            filtreSql: 'p.id_entrepot = ? AND p.actif = 1', filtreParams: [id_entrepot],
+            nom: p.nom, idModele: p.id_modele ?? null, idMarque: p.id_marque ?? null,
+        });
+        const ex = semblable ? [{ id_produit_entrepot: semblable.id }] : [];
 
         let idPE;
         if (ex.length > 0) {
@@ -1079,4 +1080,4 @@ class Reception {
     }
 }
 
-export default Reception;
+export default Reception;

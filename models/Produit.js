@@ -1,4 +1,5 @@
 // models/Produit.js
+import { trouverProduitSemblable, rechercheSqlParMots } from '../utils/cleProduit.js';
 import { pool } from '../config/db.js';
 
 /**
@@ -7,11 +8,7 @@ import { pool } from '../config/db.js';
  * majuscules sont déjà ignorés par la base (collation unicode_ci).
  */
 function rechercheParMots(texte, champs) {
-    const mots = String(texte || '').trim().split(/\s+/).filter(Boolean).slice(0, 8);
-    if (!mots.length) return { sql: '', params: [] };
-    const sql = mots.map(() => `(${champs.map((c) => `${c} LIKE ?`).join(' OR ')})`).join(' AND ');
-    const params = mots.flatMap((m) => champs.map(() => `%${m}%`));
-    return { sql: `(${sql})`, params };
+    return rechercheSqlParMots(texte, champs);
 }
 
 class Produit {
@@ -206,51 +203,12 @@ static async findDuplicate({
     if (!id_utilisateur) {
         throw new Error('id_utilisateur requis pour findDuplicate');
     }
-
-    const conditions = [
-        'p.id_utilisateur = ?',
-        'LOWER(TRIM(p.nom)) = LOWER(TRIM(?))'
-    ];
-    const params = [id_utilisateur, nom];
-
-    // Gestion des NULL pour id_modele
-    if (idModele) {
-        conditions.push('p.id_modele = ?');
-        params.push(idModele);
-    } else {
-        conditions.push('p.id_modele IS NULL');
-    }
-
-    // ✅ Gestion des NULL pour id_marque
-    if (idMarque) {
-        conditions.push('p.id_marque = ?');
-        params.push(idMarque);
-    } else {
-        conditions.push('p.id_marque IS NULL');
-    }
-
-    // Exclure le produit en cours d'édition
-    if (excludeId) {
-        conditions.push('p.id_produit != ?');
-        params.push(excludeId);
-    }
-
-    const [rows] = await pool.execute(
-        `SELECT p.id_produit,
-                p.nom,
-                p.id_modele,
-                p.id_marque,
-                md.nom AS modele_nom,
-                m.nom AS marque_nom
-         FROM produits p
-         LEFT JOIN modeles md ON p.id_modele = md.id_modele
-         LEFT JOIN marques m ON p.id_marque = m.id_marque
-         WHERE ${conditions.join(' AND ')}
-         LIMIT 1`,
-        params
-    );
-
-    return rows[0] || null;
+    // Même produit malgré majuscules, accents, espaces, tirets ou pluriel (« Amortisseurs » = « amortisseur »)
+    const r = await trouverProduitSemblable(pool, {
+        table: 'produits', idCol: 'id_produit', filtreSql: 'p.id_utilisateur = ?', filtreParams: [id_utilisateur],
+        nom, idModele, idMarque, excludeId,
+    });
+    return r ? { id_produit: r.id, nom: r.nom, id_modele: r.id_modele, id_marque: r.id_marque, modele_nom: r.modele_nom, marque_nom: r.marque_nom } : null;
 }
 
     /**
