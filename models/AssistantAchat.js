@@ -98,7 +98,7 @@ class AssistantAchat {
              LEFT JOIN modeles mo ON p.id_modele = mo.id_modele
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY f.nom ASC, p.nom ASC`,
             [id_utilisateur]
         );
@@ -756,7 +756,7 @@ class AssistantAchat {
                 [id_entrepot]
             );
             const [pm] = await pool.execute(
-                'SELECT id_produit AS id FROM produits WHERE id_utilisateur = ?',
+                'SELECT id_produit AS id FROM produits WHERE id_utilisateur = ? AND supprime_le IS NULL',
                 [id_utilisateur]
             );
             idsEntrepot = new Set(pe.map(r => Number(r.id)));

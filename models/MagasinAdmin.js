@@ -185,7 +185,7 @@ class MagasinAdmin {
         // Stats légères du tenant (facultatif, pour enrichir la fiche)
         const [stats] = await pool.query(
             `SELECT
-                (SELECT COUNT(*) FROM produits      WHERE id_utilisateur = ?) AS nb_produits,
+                (SELECT COUNT(*) FROM produits      WHERE id_utilisateur = ? AND supprime_le IS NULL) AS nb_produits,
                 (SELECT COUNT(*) FROM clients       WHERE id_utilisateur = ?) AS nb_clients,
                 (SELECT COUNT(*) FROM commandes_vente WHERE id_utilisateur = ?) AS nb_commandes,
                 (SELECT COUNT(*) FROM factures_vente  WHERE id_utilisateur = ?) AS nb_factures,

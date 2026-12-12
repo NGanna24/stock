@@ -30,6 +30,11 @@ router.get('/import/modele', authenticateToken, modifierProduits, ImportProduitC
 router.post('/import/apercu', authenticateToken, modifierProduits, uploadExcel, ImportProduitController.apercu);
 router.post('/import', authenticateToken, modifierProduits, uploadExcel, ImportProduitController.importer);
 
+// Corbeille : supprimer = cacher (mot de passe du patron), et remettre
+router.get('/corbeille', authenticateToken, modifierProduits, ProduitController.getCorbeille);
+router.post('/corbeille', authenticateToken, modifierProduits, ProduitController.mettreALaCorbeille);
+router.post('/corbeille/restaurer', authenticateToken, modifierProduits, ProduitController.restaurerCorbeille);
+
 // Routes par statut
 router.get('/rupture', authenticateToken, ProduitController.getProduitsRupture);
 router.get('/stock-bas', authenticateToken, ProduitController.getProduitsStockBas);

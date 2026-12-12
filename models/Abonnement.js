@@ -127,7 +127,7 @@ class Abonnement {
         const [lignes] = await pool.query(
             `SELECT u.id_utilisateur, u.fullname, u.telephone, u.slug, u.actif,
                     DATE_FORMAT(u.date_creation, '%Y-%m-%d') AS date_inscription,
-                    (SELECT COUNT(*) FROM produits p WHERE p.id_utilisateur = u.id_utilisateur) AS nb_produits,
+                    (SELECT COUNT(*) FROM produits p WHERE p.id_utilisateur = u.id_utilisateur AND p.supprime_le IS NULL) AS nb_produits,
                     (SELECT DATE_FORMAT(MAX(a.date_fin), '%Y-%m-%d') FROM abonnements a WHERE a.id_utilisateur = u.id_utilisateur) AS fin_payee,
                     (SELECT COUNT(*) FROM abonnements a WHERE a.id_utilisateur = u.id_utilisateur) AS nb_paiements,
                     (SELECT m.nom_commercial FROM magasins m WHERE m.id_utilisateur = u.id_utilisateur ORDER BY m.id_magasin LIMIT 1) AS nom_magasin

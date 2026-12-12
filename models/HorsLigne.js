@@ -33,7 +33,7 @@ class HorsLigne {
              LEFT JOIN categories c ON c.id_categorie = p.id_categorie
              LEFT JOIN marques m ON m.id_marque = p.id_marque
              LEFT JOIN unites u ON u.id_unite = p.id_unite
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [idUtilisateur]
         );
@@ -41,7 +41,7 @@ class HorsLigne {
         const [unites] = await pool.query(
             `SELECT uv.id_unite_vente, uv.id_produit, uv.nom, uv.quantite_base, uv.prix_vente, uv.prix_achat, uv.est_principal
              FROM unites_vente uv
-             JOIN produits p ON p.id_produit = uv.id_produit AND p.id_utilisateur = ?
+             JOIN produits p ON p.id_produit = uv.id_produit AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              WHERE uv.actif = TRUE
              ORDER BY uv.est_principal DESC, uv.quantite_base ASC`,
             [idUtilisateur]

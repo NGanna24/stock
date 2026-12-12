@@ -12,7 +12,7 @@ class Dashboard {
 
         try {
             const [produits] = await pool.execute(
-                `SELECT COUNT(*) as total FROM produits WHERE id_utilisateur = ?`,
+                `SELECT COUNT(*) as total FROM produits WHERE id_utilisateur = ? AND supprime_le IS NULL`,
                 [id_utilisateur]
             );
 
@@ -488,7 +488,7 @@ class Dashboard {
                         u.nom AS unite_nom, u.symbole AS unite_symbole
                  FROM produits p
                  LEFT JOIN unites u ON p.id_unite = u.id_unite
-                 WHERE (p.statut = 'rupture' OR p.quantite_stock <= 0) AND p.id_utilisateur = ?
+                 WHERE (p.statut = 'rupture' OR p.quantite_stock <= 0) AND p.id_utilisateur = ? AND p.supprime_le IS NULL
                  ORDER BY p.nom ASC`,
                 [id_utilisateur]
             );
@@ -499,7 +499,7 @@ class Dashboard {
                  FROM produits p
                  LEFT JOIN unites u ON p.id_unite = u.id_unite
                  WHERE p.quantite_stock > 0 AND p.quantite_stock <= p.quantite_minimale
-                   AND p.id_utilisateur = ?
+                   AND p.id_utilisateur = ? AND p.supprime_le IS NULL
                  ORDER BY p.quantite_stock ASC`,
                 [id_utilisateur]
             );

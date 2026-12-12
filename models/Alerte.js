@@ -60,7 +60,7 @@ class Alerte {
                 ON uv_principal.id_produit = p.id_produit
                 AND uv_principal.est_principal = TRUE
                 AND uv_principal.actif = TRUE
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND (
                     p.quantite_stock <= 0
                     OR p.quantite_stock <= p.quantite_minimale
@@ -155,7 +155,7 @@ class Alerte {
                     END
                 ), 0) AS valeur_reapprovisionnement
              FROM produits
-             WHERE id_utilisateur = ?
+             WHERE id_utilisateur = ? AND supprime_le IS NULL
                AND (
                     quantite_stock <= 0
                     OR quantite_stock <= quantite_minimale
@@ -192,7 +192,7 @@ class Alerte {
                 SUM(CASE WHEN p.quantite_stock > 0 AND p.quantite_stock <= p.quantite_minimale THEN 1 ELSE 0 END) AS stocks_bas
              FROM produits p
              LEFT JOIN categories c ON p.id_categorie = c.id_categorie
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND (
                     p.quantite_stock <= 0
                     OR p.quantite_stock <= p.quantite_minimale
@@ -238,7 +238,7 @@ class Alerte {
                 ), 0) AS valeur_a_commander
              FROM produits p
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND (
                     p.quantite_stock <= 0
                     OR p.quantite_stock <= p.quantite_minimale
@@ -294,7 +294,7 @@ class Alerte {
                 ON uv_principal.id_produit = p.id_produit
                 AND uv_principal.est_principal = TRUE
                 AND uv_principal.actif = TRUE
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_stock <= 0
              ORDER BY p.nom ASC`,
             [id_utilisateur]
@@ -373,7 +373,7 @@ class Alerte {
                 ON uv_principal.id_produit = p.id_produit
                 AND uv_principal.est_principal = TRUE
                 AND uv_principal.actif = TRUE
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_stock > 0
                AND p.quantite_stock <= p.quantite_minimale
              ORDER BY p.quantite_stock ASC`,

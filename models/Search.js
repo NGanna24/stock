@@ -50,7 +50,7 @@ class Search {
                  LEFT JOIN marques mar ON p.id_marque = mar.id_marque
                  LEFT JOIN categories c ON p.id_categorie = c.id_categorie
                  LEFT JOIN unites u ON p.id_unite = u.id_unite
-                 WHERE p.id_utilisateur = ?
+                 WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                    AND (
                         p.nom LIKE ?
                         OR m.nom LIKE ?

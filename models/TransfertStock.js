@@ -177,7 +177,7 @@ class TransfertStock {
 
         const [dup] = await conn.execute(
             `SELECT id_produit FROM produits
-              WHERE id_utilisateur = ?
+              WHERE id_utilisateur = ? AND supprime_le IS NULL
                 AND LOWER(TRIM(nom)) = LOWER(TRIM(?))
                 AND id_marque <=> ?
                 AND id_modele <=> ?
@@ -945,7 +945,7 @@ class TransfertStock {
                LEFT JOIN marques ma ON ma.id_marque = p.id_marque
                LEFT JOIN modeles mo ON mo.id_modele = p.id_modele
                LEFT JOIN unites un  ON un.id_unite  = p.id_unite
-              WHERE p.id_utilisateur = ? AND p.nom LIKE ?
+              WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL AND p.nom LIKE ?
               ORDER BY p.nom ASC
               LIMIT 20`,
             [id_utilisateur, like]

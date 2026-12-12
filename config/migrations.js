@@ -38,6 +38,9 @@ async function cleExiste(conn, table, contrainte) {
 }
 
 const COLONNES = [
+    // ---------- Corbeille des produits : supprimer = cacher, on peut remettre ----------
+    ['produits', 'supprime_le', 'DATETIME NULL'],
+    ['produits', 'supprime_par', 'VARCHAR(150) NULL'],
     // ---------- Caisse obligatoire avant de vendre (réglage du magasin, activé par défaut) ----------
     ['magasins', 'caisse_obligatoire', 'TINYINT(1) NOT NULL DEFAULT 1'],
     // ---------- Photo ou PDF du reçu d'une dépense (fichier rangé hors du dossier public) ----------
@@ -101,6 +104,7 @@ const COLONNES = [
 ];
 
 const INDEX = [
+    ['produits', 'idx_produit_corbeille', '(id_utilisateur, supprime_le)'],
     ['clients', 'idx_client_tel', '(id_utilisateur, telephone_normalise)'],
     ['clients', 'idx_client_tel2', '(id_utilisateur, telephone2_normalise)'],
     ['commandes_vente', 'idx_cv_client', '(id_client)'],

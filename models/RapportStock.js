@@ -44,7 +44,7 @@ class RapportStock {
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [id_utilisateur]
         );
@@ -111,7 +111,7 @@ class RapportStock {
                 SUM(CASE WHEN quantite_stock > 0 AND quantite_stock <= quantite_minimale THEN 1 ELSE 0 END) AS total_stock_bas,
                 SUM(CASE WHEN quantite_stock >= quantite_maximale AND quantite_maximale > 0 THEN 1 ELSE 0 END) AS total_surstock
              FROM produits
-             WHERE id_utilisateur = ?`,
+             WHERE id_utilisateur = ? AND supprime_le IS NULL`,
             [id_utilisateur]
         );
 
@@ -147,7 +147,7 @@ class RapportStock {
                 COALESCE(SUM(p.quantite_stock * p.prix_vente), 0) AS valeur_vente
              FROM produits p
              LEFT JOIN categories c ON p.id_categorie = c.id_categorie
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              GROUP BY c.id_categorie, c.nom
              ORDER BY valeur_achat DESC`,
             [id_utilisateur]
@@ -182,7 +182,7 @@ class RapportStock {
                 COALESCE(SUM(p.quantite_stock * p.prix_achat), 0) AS valeur_achat
              FROM produits p
              LEFT JOIN marques m ON p.id_marque = m.id_marque
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              GROUP BY m.id_marque, m.nom
              ORDER BY valeur_achat DESC`,
             [id_utilisateur]
@@ -213,7 +213,7 @@ class RapportStock {
                     u.nom AS unite_nom, u.symbole AS unite_symbole
              FROM produits p
              LEFT JOIN unites u ON p.id_unite = u.id_unite
-             WHERE p.id_utilisateur = ? AND p.quantite_stock <= 0
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL AND p.quantite_stock <= 0
              ORDER BY p.nom ASC`,
             [id_utilisateur]
         );
@@ -224,7 +224,7 @@ class RapportStock {
                     u.nom AS unite_nom, u.symbole AS unite_symbole
              FROM produits p
              LEFT JOIN unites u ON p.id_unite = u.id_unite
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_stock > 0
                AND p.quantite_stock <= p.quantite_minimale
              ORDER BY p.quantite_stock ASC`,
@@ -237,7 +237,7 @@ class RapportStock {
                     u.nom AS unite_nom, u.symbole AS unite_symbole
              FROM produits p
              LEFT JOIN unites u ON p.id_unite = u.id_unite
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_maximale > 0
                AND p.quantite_stock >= p.quantite_maximale
              ORDER BY p.quantite_stock DESC`,
@@ -318,7 +318,7 @@ class RapportStock {
              FROM produits p
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              LEFT JOIN categories c ON p.id_categorie = c.id_categorie
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY valeur_stock DESC
              LIMIT ${limitInt}`,
             [id_utilisateur]

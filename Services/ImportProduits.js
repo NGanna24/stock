@@ -315,7 +315,7 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
          FROM produits p
          LEFT JOIN modeles md ON p.id_modele = md.id_modele
          LEFT JOIN marques m ON p.id_marque = m.id_marque
-        WHERE p.id_utilisateur = ?`,
+        WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL`,
       [workspaceId]
     );
   const dejaLa = new Map(existants.map((p) => [cle(p.nom, p.modele, p.marque), p]));
@@ -332,7 +332,7 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
       : await pool.execute(
         `SELECT uv.id_produit, uv.quantite_base, uv.prix_vente, uv.prix_achat, uv.nom
            FROM unites_vente uv JOIN produits p ON p.id_produit = uv.id_produit
-          WHERE p.id_utilisateur = ? AND uv.actif = TRUE`,
+          WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL AND uv.actif = TRUE`,
         [workspaceId]
       );
     for (const u of uv) if (normaliser(u.nom) === 'carton') cartons.set(u.id_produit, u);

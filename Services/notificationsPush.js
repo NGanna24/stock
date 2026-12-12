@@ -183,7 +183,7 @@ export async function verifierStock(id_utilisateur) {
         `SELECT id_produit, nom, quantite_stock, quantite_minimale,
                 (quantite_stock <= 0 AND date_creation >= NOW() - INTERVAL 30 MINUTE) AS ne_a_zero
            FROM produits
-          WHERE id_utilisateur = ?
+          WHERE id_utilisateur = ? AND supprime_le IS NULL
             AND (quantite_stock <= 0 OR quantite_stock <= quantite_minimale)
           ORDER BY quantite_stock ASC, nom ASC`,
         [id_utilisateur]

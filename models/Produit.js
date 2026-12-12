@@ -36,7 +36,7 @@ class Produit {
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [id_utilisateur]
         );
@@ -205,7 +205,7 @@ static async findDuplicate({
     }
     // Même produit malgré majuscules, accents, espaces, tirets ou pluriel (« Amortisseurs » = « amortisseur »)
     const r = await trouverProduitSemblable(pool, {
-        table: 'produits', idCol: 'id_produit', filtreSql: 'p.id_utilisateur = ?', filtreParams: [id_utilisateur],
+        table: 'produits', idCol: 'id_produit', filtreSql: 'p.id_utilisateur = ? AND p.supprime_le IS NULL', filtreParams: [id_utilisateur],
         nom, idModele, idMarque, excludeId,
     });
     return r ? { id_produit: r.id, nom: r.nom, id_modele: r.id_modele, id_marque: r.id_marque, modele_nom: r.modele_nom, marque_nom: r.marque_nom } : null;
@@ -236,7 +236,7 @@ static async findDuplicate({
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND ${mots.sql || '1=1'}
              ORDER BY p.nom ASC`,
             [id_utilisateur, ...mots.params]
@@ -267,7 +267,7 @@ static async findDuplicate({
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.id_categorie = ?
-               AND p.id_utilisateur = ?
+               AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [idCategorie, id_utilisateur]
         );
@@ -297,7 +297,7 @@ static async findDuplicate({
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.id_marque = ?
-               AND p.id_utilisateur = ?
+               AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [idMarque, id_utilisateur]
         );
@@ -329,7 +329,7 @@ static async findDuplicate({
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.id_fournisseur = ?
-               AND p.id_utilisateur = ?
+               AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [idFournisseur, id_utilisateur]
         );
@@ -357,7 +357,7 @@ static async findDuplicate({
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND (p.quantite_stock <= 0 OR p.quantite_stock <= p.quantite_minimale)
              ORDER BY p.nom ASC`,
             [id_utilisateur]
@@ -386,7 +386,7 @@ static async findDuplicate({
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_stock <= p.quantite_minimale
                AND p.quantite_stock > 0
              ORDER BY p.quantite_stock ASC`,
@@ -416,7 +416,7 @@ static async findByModele(modeleNom, id_utilisateur) {
          LEFT JOIN modeles md ON p.id_modele = md.id_modele
          LEFT JOIN unites u ON p.id_unite = u.id_unite
          LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-         WHERE p.id_utilisateur = ?
+         WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
            AND ${mots.sql || '1=1'}
          ORDER BY p.nom ASC`,
         [id_utilisateur, ...mots.params]
@@ -451,7 +451,7 @@ static async findByModele(modeleNom, id_utilisateur) {
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.id_modele = ?
-               AND p.id_utilisateur = ?
+               AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [idModele, id_utilisateur]
         );
@@ -483,7 +483,7 @@ static async findByModele(modeleNom, id_utilisateur) {
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE IF(p.quantite_stock <= 0, 'rupture', 'disponible') = ?
-               AND p.id_utilisateur = ?
+               AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC`,
             [statut, id_utilisateur]
         );
@@ -515,7 +515,7 @@ static async findByModele(modeleNom, id_utilisateur) {
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.prix_vente BETWEEN ? AND ?
-               AND p.id_utilisateur = ?
+               AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.prix_vente ASC`,
             [prixMin, prixMax, id_utilisateur]
         );
@@ -547,7 +547,7 @@ static async findByModele(modeleNom, id_utilisateur) {
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
              WHERE p.quantite_stock BETWEEN ? AND ?
-               AND p.id_utilisateur = ?
+               AND p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.quantite_stock ASC`,
             [stockMin, stockMax, id_utilisateur]
         );
@@ -826,7 +826,7 @@ static async findByModele(modeleNom, id_utilisateur) {
         }
 
         let query = `SELECT COUNT(*) as count FROM produits
-                     WHERE nom = ? AND id_utilisateur = ?`;
+                     WHERE nom = ? AND id_utilisateur = ? AND supprime_le IS NULL`;
         const params = [nom, id_utilisateur];
 
         if (excludeId) {
@@ -856,7 +856,7 @@ static async findByModele(modeleNom, id_utilisateur) {
                 SUM(CASE WHEN quantite_stock <= quantite_minimale
                           AND quantite_stock > 0 THEN 1 ELSE 0 END) as stock_bas
              FROM produits
-             WHERE id_utilisateur = ?`,
+             WHERE id_utilisateur = ? AND supprime_le IS NULL`,
             [id_utilisateur]
         );
 
@@ -880,7 +880,7 @@ static async findByModele(modeleNom, id_utilisateur) {
         }
 
         const [rows] = await pool.execute(
-            `SELECT COUNT(*) as total FROM produits WHERE id_utilisateur = ?`,
+            `SELECT COUNT(*) as total FROM produits WHERE id_utilisateur = ? AND supprime_le IS NULL`,
             [id_utilisateur]
         );
         return parseInt(rows[0].total) || 0;
@@ -903,7 +903,7 @@ static async filter(filters, id_utilisateur) {
         throw new Error('id_utilisateur requis pour filter');
     }
 
-    let conditions = ['p.id_utilisateur = ?'];
+    let conditions = ['p.id_utilisateur = ?', 'p.supprime_le IS NULL']; // produits à la corbeille cachés
     let params = [id_utilisateur];
 
     // ---------- Filtres structurés ----------
@@ -1014,12 +1014,61 @@ static async filter(filters, id_utilisateur) {
              LEFT JOIN modeles md ON p.id_modele = md.id_modele
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-             WHERE p.id_utilisateur = ?
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY p.nom ASC
              LIMIT ${limitInt} OFFSET ${offsetInt}`,
             [id_utilisateur]
         );
         return rows;
+    }
+    // ============================================================
+    // CORBEILLE : un produit supprimé est seulement caché (date dans supprime_le).
+    // Ses ventes, achats et mouvements restent intacts ; on peut le remettre.
+    // ============================================================
+
+    /** Met des produits à la corbeille. ids = liste d'id, ou tous = true pour tout le catalogue. */
+    static async mettreALaCorbeille({ ids = [], tous = false }, id_utilisateur, par = null) {
+        if (!id_utilisateur) throw new Error('id_utilisateur requis pour mettreALaCorbeille');
+        const liste = [...new Set((ids || []).map(Number).filter((n) => n > 0))];
+        if (!tous && liste.length === 0) return 0;
+        const cond = tous ? '' : ` AND id_produit IN (${liste.map(() => '?').join(',')})`;
+        const [r] = await pool.execute(
+            `UPDATE produits SET supprime_le = NOW(), supprime_par = ?
+             WHERE id_utilisateur = ? AND supprime_le IS NULL${cond}`,
+            [par ? String(par).slice(0, 150) : null, id_utilisateur, ...(tous ? [] : liste)]
+        );
+        return r.affectedRows;
+    }
+
+    /** Produits à la corbeille, les plus récents d'abord */
+    static async listerCorbeille(id_utilisateur) {
+        if (!id_utilisateur) throw new Error('id_utilisateur requis pour listerCorbeille');
+        const [rows] = await pool.execute(
+            `SELECT p.id_produit, p.nom, p.quantite_stock, p.prix_achat, p.prix_vente, p.supprime_le, p.supprime_par,
+                    m.nom AS marque_nom, md.nom AS modele_nom, c.nom AS categorie_nom
+             FROM produits p
+             LEFT JOIN marques m ON p.id_marque = m.id_marque
+             LEFT JOIN modeles md ON p.id_modele = md.id_modele
+             LEFT JOIN categories c ON p.id_categorie = c.id_categorie
+             WHERE p.id_utilisateur = ? AND p.supprime_le IS NOT NULL
+             ORDER BY p.supprime_le DESC, p.nom ASC`,
+            [id_utilisateur]
+        );
+        return rows;
+    }
+
+    /** Remet des produits de la corbeille dans le catalogue (ids, ou tous = true) */
+    static async restaurer({ ids = [], tous = false }, id_utilisateur) {
+        if (!id_utilisateur) throw new Error('id_utilisateur requis pour restaurer');
+        const liste = [...new Set((ids || []).map(Number).filter((n) => n > 0))];
+        if (!tous && liste.length === 0) return 0;
+        const cond = tous ? '' : ` AND id_produit IN (${liste.map(() => '?').join(',')})`;
+        const [r] = await pool.execute(
+            `UPDATE produits SET supprime_le = NULL, supprime_par = NULL
+             WHERE id_utilisateur = ? AND supprime_le IS NOT NULL${cond}`,
+            [id_utilisateur, ...(tous ? [] : liste)]
+        );
+        return r.affectedRows;
     }
 }
 

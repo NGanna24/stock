@@ -17,7 +17,7 @@ class Categorie {
                 `SELECT c.*,
                         COUNT(DISTINCT p.id_produit) as nb_produits
                  FROM categories c
-                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie
+                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie AND p.supprime_le IS NULL
                  WHERE c.id_utilisateur = ?
                  GROUP BY c.id_categorie
                  ORDER BY c.nom ASC`,
@@ -45,7 +45,7 @@ class Categorie {
                 `SELECT c.*,
                         COUNT(DISTINCT p.id_produit) as nb_produits
                  FROM categories c
-                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie
+                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie AND p.supprime_le IS NULL
                  WHERE c.id_categorie = ? AND c.id_utilisateur = ?
                  GROUP BY c.id_categorie`,
                 [idCategorie, idUtilisateur]
@@ -72,7 +72,7 @@ class Categorie {
                 `SELECT c.*,
                         COUNT(DISTINCT p.id_produit) as nb_produits
                  FROM categories c
-                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie
+                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie AND p.supprime_le IS NULL
                  WHERE c.nom = ? AND c.id_utilisateur = ?
                  GROUP BY c.id_categorie`,
                 [nom, idUtilisateur]
@@ -99,7 +99,7 @@ class Categorie {
                 `SELECT c.*,
                         COUNT(DISTINCT p.id_produit) as nb_produits
                  FROM categories c
-                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie
+                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie AND p.supprime_le IS NULL
                  WHERE c.id_utilisateur = ? AND c.statut = 'actif'
                  GROUP BY c.id_categorie
                  ORDER BY c.nom ASC`,
@@ -241,7 +241,7 @@ class Categorie {
             const [produits] = await pool.execute(
                 `SELECT COUNT(*) as count
                  FROM produits
-                 WHERE id_categorie = ? AND id_utilisateur = ?`,
+                 WHERE id_categorie = ? AND id_utilisateur = ? AND supprime_le IS NULL`,
                 [idCategorie, idUtilisateur]
             );
 
@@ -331,7 +331,7 @@ class Categorie {
             const [rows] = await pool.execute(
                 `SELECT COUNT(*) as count
                  FROM produits
-                 WHERE id_categorie = ? AND id_utilisateur = ?`,
+                 WHERE id_categorie = ? AND id_utilisateur = ? AND supprime_le IS NULL`,
                 [idCategorie, idUtilisateur]
             );
             return rows[0].count > 0;
@@ -380,7 +380,7 @@ class Categorie {
                 `SELECT c.*,
                         COUNT(DISTINCT p.id_produit) as nb_produits
                  FROM categories c
-                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie
+                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie AND p.supprime_le IS NULL
                  WHERE c.id_utilisateur = ?
                    AND (c.nom LIKE ? OR c.description LIKE ?)
                  GROUP BY c.id_categorie
@@ -445,7 +445,7 @@ class Categorie {
                 `SELECT c.*,
                         COUNT(DISTINCT p.id_produit) as nb_produits
                  FROM categories c
-                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie
+                 LEFT JOIN produits p ON p.id_categorie = c.id_categorie AND p.supprime_le IS NULL
                  WHERE c.id_utilisateur = ?
                  GROUP BY c.id_categorie
                  ORDER BY c.nom ASC

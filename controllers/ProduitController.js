@@ -3,6 +3,8 @@ import Produit from '../models/Produit.js';
 import Modele from '../models/Modele.js';
 import UniteVente from '../models/UniteVente.js';
 import { pool } from '../config/db.js';
+import Utilisateur from '../models/Utilisateur.js';
+import { minutesDeBlocage, noterEchec, effacerEchecs, MAX_ESSAIS, BLOCAGE_MINUTES } from '../utils/securite.js';
 import EmplacementMagasin from '../models/EmplacementMagasin.js';
 
 class ProduitController {
@@ -693,7 +695,40 @@ try {
 
 /**
  * ============================================================
- * ✅ Supprimer un produit + ses unités de vente (cascade BDD)
+ * Mot de passe du patron (propriétaire du compte), demandé avant de mettre
+ * des produits à la corbeille. Mêmes règles que la connexion : 5 erreurs → 15 min de blocage.
+ * Renvoie true, ou envoie la réponse d'erreur et renvoie false.
+ * ============================================================
+ */
+static async _motDePassePatronOk(req, res) {
+    const password = String(req.body?.password || '');
+    if (!password) {
+        res.status(400).json({ success: false, code: 'MOT_DE_PASSE_REQUIS', message: 'Saisissez le mot de passe du patron' });
+        return false;
+    }
+    const idPatron = req.workspaceId;
+    const blocage = await minutesDeBlocage('utilisateur', idPatron);
+    if (blocage > 0) {
+        res.status(429).json({ success: false, code: 'COMPTE_BLOQUE', message: `Trop d'erreurs : réessayez dans ${blocage} minute${blocage > 1 ? 's' : ''}.` });
+        return false;
+    }
+    if (!(await Utilisateur.verifyPassword(idPatron, password))) {
+        const echec = await noterEchec('utilisateur', idPatron);
+        if (echec.bloque) {
+            res.status(429).json({ success: false, code: 'COMPTE_BLOQUE', message: `${MAX_ESSAIS} mots de passe incorrects : bloqué ${BLOCAGE_MINUTES} minutes.` });
+        } else {
+            res.status(400).json({ success: false, code: 'CODE_INCORRECT', restants: echec.restants, message: `Mot de passe du patron incorrect (encore ${echec.restants} essai${echec.restants > 1 ? 's' : ''})` });
+        }
+        return false;
+    }
+    await effacerEchecs('utilisateur', idPatron);
+    return true;
+}
+
+/**
+ * ============================================================
+ * Supprimer un produit = le mettre à la corbeille (mot de passe du patron).
+ * Rien n'est effacé : ventes, achats et mouvements restent ; on peut le remettre.
  * ============================================================
  */
 static async deleteProduit(req, res) {
@@ -707,22 +742,14 @@ try {
             message: 'Produit non trouvé'
         });
     }
+    if (!(await ProduitController._motDePassePatronOk(req, res))) return;
 
-    // ✅ Les unités de vente sont supprimées automatiquement
-    // grâce à ON DELETE CASCADE dans la BDD
-    const deleted = await Produit.delete(id, req.workspaceId);
-
-    if (deleted) {
-        res.status(200).json({
-            success: true,
-            message: 'Produit supprimé avec succès'
-        });
-    } else {
-        res.status(400).json({
-            success: false,
-            message: 'Erreur lors de la suppression du produit'
-        });
-    }
+    const n = await Produit.mettreALaCorbeille({ ids: [id] }, req.workspaceId, req.user?.fullname);
+    res.status(200).json({
+        success: true,
+        nb: n,
+        message: n ? 'Produit mis à la corbeille' : 'Ce produit est déjà à la corbeille'
+    });
 } catch (error) {
     console.error('❌ Erreur deleteProduit:', error);
     res.status(500).json({
@@ -730,6 +757,52 @@ try {
         message: 'Erreur lors de la suppression du produit',
         error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
+}
+}
+
+/**
+ * POST /api/produits/corbeille { ids: [..] } ou { tous: true }, + password du patron
+ */
+static async mettreALaCorbeille(req, res) {
+try {
+    const tous = req.body?.tous === true;
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    if (!tous && ids.length === 0) {
+        return res.status(400).json({ success: false, message: 'Aucun produit choisi' });
+    }
+    if (!(await ProduitController._motDePassePatronOk(req, res))) return;
+    const n = await Produit.mettreALaCorbeille({ ids, tous }, req.workspaceId, req.user?.fullname);
+    res.json({ success: true, nb: n, message: `${n} produit${n > 1 ? 's' : ''} mis à la corbeille` });
+} catch (error) {
+    console.error('❌ Erreur mettreALaCorbeille:', error);
+    res.status(500).json({ success: false, message: 'Erreur lors de la mise à la corbeille' });
+}
+}
+
+/** GET /api/produits/corbeille */
+static async getCorbeille(req, res) {
+try {
+    const data = await Produit.listerCorbeille(req.workspaceId);
+    res.json({ success: true, data, count: data.length });
+} catch (error) {
+    console.error('❌ Erreur getCorbeille:', error);
+    res.status(500).json({ success: false, message: 'Erreur lors du chargement de la corbeille' });
+}
+}
+
+/** POST /api/produits/corbeille/restaurer { ids: [..] } ou { tous: true } */
+static async restaurerCorbeille(req, res) {
+try {
+    const tous = req.body?.tous === true;
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    if (!tous && ids.length === 0) {
+        return res.status(400).json({ success: false, message: 'Aucun produit choisi' });
+    }
+    const n = await Produit.restaurer({ ids, tous }, req.workspaceId);
+    res.json({ success: true, nb: n, message: `${n} produit${n > 1 ? 's' : ''} remis dans le catalogue` });
+} catch (error) {
+    console.error('❌ Erreur restaurerCorbeille:', error);
+    res.status(500).json({ success: false, message: 'Erreur lors de la restauration' });
 }
 }
 

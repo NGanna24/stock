@@ -98,7 +98,7 @@ class Inventaire {
             const produitsQuery = `
                 SELECT id_produit, nom, quantite_stock
                 FROM produits
-                WHERE id_utilisateur = ?
+                WHERE id_utilisateur = ? AND supprime_le IS NULL
                 ORDER BY nom ASC
             `;
             const params = [id_utilisateur];
