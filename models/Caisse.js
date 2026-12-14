@@ -147,10 +147,79 @@ class Caisse {
         return this.estObligatoire(id_utilisateur);
     }
 
-    /** Refuse la vente si la caisse doit être ouverte et ne l'est pas (erreur 409, code CAISSE_FERMEE). */
+    /* ============================================================
+       CHANGEMENT DE JOUR
+       Une caisse ouverte un jour passé doit être clôturée (comptage réel)
+       avant toute vente du nouveau jour. La journée commence à
+       caisse_heure_jour (5 h par défaut) : une boutique encore ouverte
+       à minuit n'est pas bloquée en pleine vente.
+       ============================================================ */
+    static async heureJour(id_utilisateur) {
+        const [rows] = await pool.execute(
+            'SELECT caisse_heure_jour FROM magasins WHERE id_utilisateur = ? ORDER BY id_magasin LIMIT 1',
+            [id_utilisateur]
+        );
+        const h = rows.length ? parseInt(rows[0].caisse_heure_jour, 10) : 5;
+        return Number.isInteger(h) && h >= 0 && h <= 12 ? h : 5;
+    }
+
+    static async definirHeureJour(id_utilisateur, heure) {
+        const h = parseInt(heure, 10);
+        if (!Number.isInteger(h) || h < 0 || h > 12) throw fail("L'heure du changement de jour doit être entre 0 h et 12 h");
+        await pool.execute('UPDATE magasins SET caisse_heure_jour = ? WHERE id_utilisateur = ?', [h, id_utilisateur]);
+        return h;
+    }
+
+    /** La session ouverte date-t-elle d'une journée passée ? { a_cloturer, jour_caisse, heure_jour } */
+    static async etatJour(id_utilisateur, session) {
+        const heure = await this.heureJour(id_utilisateur);
+        if (!session) return { a_cloturer: false, jour_caisse: null, heure_jour: heure };
+        const [[r]] = await pool.query(
+            `SELECT
+                (? < IF(HOUR(NOW()) >= ?, CURDATE() + INTERVAL ? HOUR, CURDATE() - INTERVAL 1 DAY + INTERVAL ? HOUR)) AS a_cloturer,
+                DATE_FORMAT(DATE(? - INTERVAL ? HOUR), '%Y-%m-%d') AS jour_caisse`,
+            [session.date_ouverture, heure, heure, heure, session.date_ouverture, heure]
+        );
+        return { a_cloturer: !!Number(r.a_cloturer), jour_caisse: r.jour_caisse, heure_jour: heure };
+    }
+
+    /** « 13/12 » : la journée de la caisse */
+    static _jourCourt(jour) {
+        const [, m, d] = String(jour || '').split('-');
+        return d && m ? `${d}/${m}` : 'précédente';
+    }
+
+    /** Avant un encaissement : refuse seulement si la caisse d'une journée passée n'est pas clôturée */
+    static async exigerJourAJour(id_utilisateur) {
+        const ouverte = await this._ouverte(pool, id_utilisateur);
+        if (!ouverte) return;
+        const { a_cloturer, jour_caisse } = await this.etatJour(id_utilisateur, ouverte);
+        if (a_cloturer) {
+            throw Object.assign(
+                new Error(`La caisse du ${this._jourCourt(jour_caisse)} n'est pas clôturée. Clôturez-la avant d'encaisser.`),
+                { statusCode: 409, code: 'CAISSE_A_CLOTURER' }
+            );
+        }
+    }
+
+    /**
+     * Avant une vente : refuse si la caisse d'une journée passée n'est pas clôturée
+     * (erreur 409, code CAISSE_A_CLOTURER), puis si la caisse doit être ouverte et ne l'est pas
+     * (erreur 409, code CAISSE_FERMEE).
+     */
     static async exigerOuverte(id_utilisateur) {
+        const ouverte = await this._ouverte(pool, id_utilisateur);
+        if (ouverte) {
+            const { a_cloturer, jour_caisse } = await this.etatJour(id_utilisateur, ouverte);
+            if (a_cloturer) {
+                throw Object.assign(
+                    new Error(`La caisse du ${this._jourCourt(jour_caisse)} n'est pas clôturée. Comptez la caisse et clôturez-la, puis ouvrez celle d'aujourd'hui.`),
+                    { statusCode: 409, code: 'CAISSE_A_CLOTURER' }
+                );
+            }
+            return;
+        }
         if (!(await this.estObligatoire(id_utilisateur))) return;
-        if (await this._ouverte(pool, id_utilisateur)) return;
         throw Object.assign(
             new Error("La caisse n'est pas ouverte. Ouvrez la caisse avant d'enregistrer une vente."),
             { statusCode: 409, code: 'CAISSE_FERMEE' }
@@ -184,12 +253,16 @@ class Caisse {
 
         const t = await this._totaux(pool, id_utilisateur, s.date_ouverture);
         const [[now]] = await pool.query('SELECT NOW() AS maintenant');
+        const jour = await this.etatJour(id_utilisateur, s);
         return {
             session: {
                 ...castSession(s),
                 ...t,
                 montant_theorique: this._theorique(s.fond_initial, t),
                 maintenant: now.maintenant,
+                // Caisse d'un jour passé : à clôturer avant de vendre aujourd'hui
+                a_cloturer: jour.a_cloturer,
+                jour_caisse: jour.jour_caisse,
             },
             mouvements: await this._mouvements(pool, id_utilisateur, s.date_ouverture),
             derniere_cloture: derniere,

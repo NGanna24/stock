@@ -32,7 +32,7 @@ class CommandeVenteController {
             try {
                 await Caisse.exigerOuverte(req.workspaceId);
             } catch (e) {
-                if (e.code === 'CAISSE_FERMEE') return res.status(409).json({ success: false, code: e.code, message: e.message });
+                if (e.code === 'CAISSE_FERMEE' || e.code === 'CAISSE_A_CLOTURER') return res.status(409).json({ success: false, code: e.code, message: e.message });
                 throw e;
             }
 
@@ -410,6 +410,13 @@ class CommandeVenteController {
      */
     static async addPaiement(req, res) {
         try {
+            // Caisse d'un jour passé encore ouverte : on la clôture d'abord (sinon le paiement compterait pour hier)
+            try {
+                await Caisse.exigerJourAJour(req.workspaceId);
+            } catch (e) {
+                if (e.code === 'CAISSE_A_CLOTURER') return res.status(409).json({ success: false, code: e.code, message: e.message });
+                throw e;
+            }
             const { id } = req.params;
             const {
                 id_facture,

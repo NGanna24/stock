@@ -22,11 +22,12 @@ class CaisseController {
     /* GET /api/caisse/courante */
     static async courante(req, res) {
         try {
-            const [data, obligatoire] = await Promise.all([
+            const [data, obligatoire, heure_jour] = await Promise.all([
                 Caisse.getCourante(req.workspaceId),
                 Caisse.estObligatoire(req.workspaceId),
+                Caisse.heureJour(req.workspaceId),
             ]);
-            res.json({ success: true, data: { ...data, obligatoire } });
+            res.json({ success: true, data: { ...data, obligatoire, heure_jour } });
         } catch (error) {
             sendError(res, error, "Erreur lors du chargement de la caisse");
         }
@@ -35,7 +36,8 @@ class CaisseController {
     /* GET /api/caisse/reglage  → { obligatoire } */
     static async reglage(req, res) {
         try {
-            res.json({ success: true, data: { obligatoire: await Caisse.estObligatoire(req.workspaceId) } });
+            const [obligatoire, heure_jour] = await Promise.all([Caisse.estObligatoire(req.workspaceId), Caisse.heureJour(req.workspaceId)]);
+            res.json({ success: true, data: { obligatoire, heure_jour } });
         } catch (error) {
             sendError(res, error, 'Erreur lors du chargement du réglage de la caisse');
         }
@@ -47,11 +49,23 @@ class CaisseController {
             if (req.user?.type === 'employe') {
                 return res.status(403).json({ success: false, message: 'Seul le propriétaire du magasin peut changer ce réglage' });
             }
+            // Heure du changement de jour seule (sans toucher à l'obligation)
+            if (req.body?.heure_jour !== undefined && req.body?.obligatoire === undefined) {
+                const heure_jour = await Caisse.definirHeureJour(req.workspaceId, req.body.heure_jour);
+                return res.json({
+                    success: true,
+                    message: `La journée de caisse commence maintenant à ${heure_jour} h`,
+                    data: { obligatoire: await Caisse.estObligatoire(req.workspaceId), heure_jour },
+                });
+            }
             const obligatoire = await Caisse.definirObligatoire(req.workspaceId, !!req.body?.obligatoire);
+            const heure_jour = req.body?.heure_jour !== undefined
+                ? await Caisse.definirHeureJour(req.workspaceId, req.body.heure_jour)
+                : await Caisse.heureJour(req.workspaceId);
             res.json({
                 success: true,
                 message: obligatoire ? 'Les ventes demandent maintenant une caisse ouverte' : 'Les ventes sont possibles sans caisse ouverte',
-                data: { obligatoire },
+                data: { obligatoire, heure_jour },
             });
         } catch (error) {
             sendError(res, error, "Erreur lors de l'enregistrement du réglage de la caisse");

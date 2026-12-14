@@ -45,6 +45,9 @@ const COLONNES = [
     ['produits', 'supprime_definitif', 'TINYINT(1) NOT NULL DEFAULT 0'],
     // ---------- Caisse obligatoire avant de vendre (réglage du magasin, activé par défaut) ----------
     ['magasins', 'caisse_obligatoire', 'TINYINT(1) NOT NULL DEFAULT 1'],
+    // Heure à laquelle commence une nouvelle journée de caisse (5 h par défaut) :
+    // une caisse ouverte avant cette heure doit être clôturée avant de vendre
+    ['magasins', 'caisse_heure_jour', 'TINYINT NOT NULL DEFAULT 5'],
     // ---------- Photo ou PDF du reçu d'une dépense (fichier rangé hors du dossier public) ----------
     ['depenses', 'recu', 'VARCHAR(255) NULL'],
     // ---------- Retours clients validés par le patron ----------

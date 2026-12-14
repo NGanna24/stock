@@ -1,5 +1,6 @@
 // controllers/PaiementController.js
 import Paiement from '../models/Paiement.js';
+import Caisse from '../models/Caisse.js';
 import Facture from '../models/Facture.js';
 import { estModeValide } from '../utils/modesPaiement.js';
 
@@ -11,6 +12,13 @@ class PaiementController {
      */
     static async create(req, res) {
         try {
+            // Caisse d'un jour passé encore ouverte : on la clôture d'abord (sinon le paiement compterait pour hier)
+            try {
+                await Caisse.exigerJourAJour(req.workspaceId);
+            } catch (e) {
+                if (e.code === 'CAISSE_A_CLOTURER') return res.status(409).json({ success: false, code: e.code, message: e.message });
+                throw e;
+            }
             const {
                 id_facture,
                 date_paiement,
