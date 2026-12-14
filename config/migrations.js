@@ -103,6 +103,8 @@ const COLONNES = [
     ['permissions_roles', 'libelle', 'VARCHAR(60) NULL'],
     ['permissions_roles', 'role_base', 'VARCHAR(30) NULL'],
     ['employes', 'role_personnalise', 'VARCHAR(30) NULL'],
+    // ---------- Transferts dans les deux sens (vers_magasin : entrepôt -> magasin ; vers_entrepot : magasin -> entrepôt) ----------
+    ['transferts_stock', 'sens', "VARCHAR(20) NOT NULL DEFAULT 'vers_magasin'"],
 ];
 
 const INDEX = [
@@ -632,6 +634,17 @@ export async function executerMigrations(pool) {
         for (const [table, nom, colonnes, type] of INDEX) {
             if (!(await indexExiste(conn, table, nom))) {
                 await conn.query(`ALTER TABLE \`${table}\` ADD ${type === 'UNIQUE' ? 'UNIQUE ' : ''}INDEX \`${nom}\` ${colonnes}`);
+            }
+        }
+        // Envoi magasin -> entrepôt : le produit de l'entrepôt peut rester vide tant qu'il est à créer
+        {
+            const [r] = await conn.query(
+                `SELECT IS_NULLABLE FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'transferts_stock' AND COLUMN_NAME = 'id_produit_entrepot'`
+            );
+            if (r.length && r[0].IS_NULLABLE === 'NO') {
+                await conn.query('ALTER TABLE transferts_stock MODIFY id_produit_entrepot INT NULL');
+                console.log(' [Migration] transferts_stock.id_produit_entrepot peut être vide');
             }
         }
         // Numéros de reçu pour les encaissements déjà enregistrés (la colonne vient d'être ajoutée)

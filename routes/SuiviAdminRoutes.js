@@ -12,6 +12,8 @@ router.get('/statistiques', SuiviAdminController.statistiques);
 router.get('/rapport', SuiviAdminController.rapport);
 router.get('/apercu', SuiviAdminController.apercu);
 router.get('/journal', SuiviAdminController.journal);
+router.get('/recherche', SuiviAdminController.recherche);
+router.get('/patrons/:id/equipe', SuiviAdminController.equipe);
 router.get('/securite', SuiviAdminController.securite);
 router.post('/securite/debloquer/:type/:id', SuiviAdminController.debloquer);
 

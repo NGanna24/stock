@@ -199,6 +199,66 @@ class TransfertStockController {
         }
     }
 
+    /* ---------- GET /entrepots/:id_entrepot/transferts/produits-a-envoyer ---------- */
+    static async produitsAEnvoyer(req, res) {
+        try {
+            const id_entrepot = TransfertStockController._parseId(req.params.id_entrepot, "Entrepôt");
+            await TransfertStockController._checkAccess(id_entrepot, req.workspaceId);
+            const produits = await TransfertStock.getProduitsAEnvoyer(id_entrepot, req.workspaceId);
+            res.json({ success: true, produits });
+        } catch (error) {
+            TransfertStockController._sendError(res, error, "Erreur lors du chargement des produits du magasin");
+        }
+    }
+
+    /* ---------- POST /entrepots/:id_entrepot/transferts/vers-entrepot ----------
+       body : { items: [{ id_produit, id_unite_vente?, quantite }], date_transfert?, motif?, notes? } */
+    static async createVersEntrepot(req, res) {
+        try {
+            const id_entrepot = TransfertStockController._parseId(req.params.id_entrepot, "Entrepôt");
+            const id_utilisateur = req.workspaceId;
+            const data = req.body || {};
+            await TransfertStockController._checkAccess(id_entrepot, id_utilisateur);
+
+            const items = Array.isArray(data.items) ? data.items : [];
+            if (items.length === 0) {
+                return res.status(400).json({ success: false, message: "Choisissez au moins un produit" });
+            }
+            for (const it of items) {
+                if (!it.id_produit) {
+                    return res.status(400).json({ success: false, message: "Produit manquant dans la liste" });
+                }
+                if (!(parseFloat(it.quantite) > 0)) {
+                    return res.status(400).json({ success: false, message: "Chaque quantité doit être supérieure à 0" });
+                }
+            }
+
+            const r = await TransfertStock.createVersEntrepot({
+                id_entrepot,
+                id_utilisateur,
+                items: items.map((it) => ({
+                    id_produit: parseInt(it.id_produit, 10),
+                    id_unite_vente: it.id_unite_vente ? parseInt(it.id_unite_vente, 10) : null,
+                    quantite_saisie: it.quantite,
+                })),
+                date_transfert: data.date_transfert || null,
+                motif: data.motif || null,
+                notes: data.notes || null,
+            });
+
+            const n = r.resultats.length;
+            res.status(201).json({
+                success: true,
+                message: r.applique
+                    ? `${n} produit(s) envoyé(s) à l'entrepôt : les stocks ont été mis à jour`
+                    : `${n} produit(s) en attente : le propriétaire de l'entrepôt doit approuver l'envoi`,
+                data: r,
+            });
+        } catch (error) {
+            TransfertStockController._sendError(res, error, "Erreur lors de l'envoi vers l'entrepôt");
+        }
+    }
+
     /* ---------- PATCH .../transferts/lot/:numero_lot/(approuver|refuser|annuler) : tout le panier ---------- */
     static async _actionLot(req, res, nom, fn, message) {
         try {

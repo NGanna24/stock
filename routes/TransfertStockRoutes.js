@@ -23,6 +23,18 @@ router.get(
     TransfertStockController.produitsMagasin
 );
 
+// Envoi MAGASIN -> ENTREPÔT : produits du magasin à envoyer, puis l'envoi (tout ou rien)
+router.get(
+    '/entrepots/:id_entrepot/transferts/produits-a-envoyer',
+    authenticateToken,
+    TransfertStockController.produitsAEnvoyer
+);
+router.post(
+    '/entrepots/:id_entrepot/transferts/vers-entrepot',
+    authenticateToken,
+    TransfertStockController.createVersEntrepot
+);
+
 router.get(
     '/entrepots/:id_entrepot/transferts',
     authenticateToken,

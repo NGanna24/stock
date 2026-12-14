@@ -536,6 +536,65 @@ class Suivi {
     }
 
     /** Débloque un compte (patron ou employé) : remet les essais à zéro */
+    // ============================================================
+    // RECHERCHE GLOBALE (barre du haut de la console)
+    //   nom, téléphone (chiffres seuls), e-mail, magasin ou ville
+    // ============================================================
+    static async recherche(q) {
+        const texte = String(q || '').trim().slice(0, 80);
+        if (texte.length < 2) return [];
+        const like = `%${texte.replace(/[%_\\]/g, '\\$&')}%`;
+        const chiffres = texte.replace(/\D/g, '');
+        const likeTel = chiffres.length >= 4 ? `%${chiffres}%` : null;
+        const [rows] = await pool.query(
+            `SELECT u.id_utilisateur, u.fullname, u.telephone, u.email, u.actif,
+                    m.id_magasin, m.nom_commercial AS nom_magasin, m.ville
+               FROM utilisateurs u
+               ${MAGASIN_PRINCIPAL}
+              WHERE u.fullname LIKE ? OR u.email LIKE ? OR m.nom_commercial LIKE ? OR m.ville LIKE ?
+                 OR (? IS NOT NULL AND REPLACE(REPLACE(REPLACE(u.telephone, ' ', ''), '+', ''), '-', '') LIKE ?)
+              ORDER BY (u.fullname LIKE ?) DESC, (m.nom_commercial LIKE ?) DESC, u.fullname ASC
+              LIMIT 8`,
+            [like, like, like, like, likeTel, likeTel, `${texte}%`, `${texte}%`]
+        );
+        return rows.map((r) => ({ ...r, actif: !!r.actif }));
+    }
+
+    // ============================================================
+    // ÉQUIPE ET ENTREPÔTS D'UN PATRON (fiche patron)
+    // ============================================================
+    static async equipe(id_utilisateur) {
+        const id = Number(id_utilisateur);
+        const [employes] = await pool.query(
+            `SELECT e.id_employe, e.fullname, e.telephone, e.actif, e.derniere_connexion, e.date_creation,
+                    COALESCE(e.role_personnalise, r.nom) AS role,
+                    (e.bloque_jusqua IS NOT NULL AND e.bloque_jusqua > NOW()) AS bloque
+               FROM employes e
+               LEFT JOIN roles r ON r.id_role = e.id_role
+              WHERE e.id_utilisateur = ?
+              ORDER BY e.actif DESC, e.fullname ASC`,
+            [id]
+        );
+        const [entrepots] = await pool.query(
+            `SELECT e.id_entrepot, e.nom, e.ville, e.actif, e.date_creation,
+                    (e.id_utilisateur_proprietaire = ?) AS proprietaire,
+                    p.fullname AS proprietaire_nom,
+                    (SELECT COUNT(*) FROM produits_entrepot pe WHERE pe.id_entrepot = e.id_entrepot AND pe.actif = 1) AS nb_produits,
+                    (SELECT COUNT(*) FROM membres_entrepot me2 WHERE me2.id_entrepot = e.id_entrepot AND me2.actif = 1) AS nb_membres
+               FROM entrepots e
+               JOIN utilisateurs p ON p.id_utilisateur = e.id_utilisateur_proprietaire
+              WHERE e.id_utilisateur_proprietaire = ?
+                 OR e.id_entrepot IN (SELECT me.id_entrepot FROM membres_entrepot me WHERE me.id_utilisateur = ? AND me.actif = 1)
+              ORDER BY proprietaire DESC, e.nom ASC`,
+            [id, id, id]
+        );
+        return {
+            employes: employes.map((e) => ({ ...e, actif: !!e.actif, bloque: !!e.bloque })),
+            entrepots: entrepots.map((e) => ({ ...e, actif: !!e.actif, proprietaire: !!e.proprietaire,
+                nb_produits: num(e.nb_produits), nb_membres: num(e.nb_membres) })),
+        };
+    }
+
     static async debloquer(type, id) {
         const table = type === 'employe' ? 'employes' : 'utilisateurs';
         const cle = type === 'employe' ? 'id_employe' : 'id_utilisateur';

@@ -18,6 +18,15 @@
 //
 // `id_utilisateur_destination` = le compte DEMANDEUR (propriétaire du catalogue qui reçoit).
 // `id_utilisateur_validateur`  = le propriétaire qui a approuvé / refusé.
+//
+// SENS INVERSE (sens = 'vers_entrepot') : MON MAGASIN -> un entrepôt.
+//   Mêmes colonnes, rôles inversés pour le stock :
+//     id_utilisateur_destination / id_magasin_destination = le magasin qui ENVOIE ;
+//     id_produit_destination = le produit du magasin qui SORT ;
+//     id_entrepot_source / id_produit_entrepot = l'entrepôt et le produit qui REÇOIVENT
+//       (id_produit_entrepot vide tant que le produit est à créer dans l'entrepôt).
+//   Mon propre entrepôt : appliqué tout de suite. Entrepôt dont je suis membre :
+//   en attente jusqu'à l'approbation de son propriétaire. Rien ne bouge avant.
 import { pool } from '../config/db.js';
 import { estNomGenerique } from '../utils/nomUnite.js';
 
@@ -78,6 +87,8 @@ class TransfertStock {
             ? parseFloat(t.quantite_saisie) || 0
             : t.quantite;
         if (t.stock_entrepot !== undefined) t.stock_entrepot = parseFloat(t.stock_entrepot) || 0;
+        if (t.stock_magasin !== undefined) t.stock_magasin = parseFloat(t.stock_magasin) || 0;
+        t.sens = t.sens || 'vers_magasin';
         return t;
     }
 
@@ -641,7 +652,7 @@ class TransfertStock {
             }
             if (t.statut !== 'en_attente') throw fail(`Cette demande est déjà ${t.statut}`, 409);
 
-            const resultat = await this._executer(conn, t, id_utilisateur);
+            const resultat = await this._appliquer(conn, t, id_utilisateur);
 
             await conn.commit();
             return resultat;
@@ -745,9 +756,11 @@ class TransfertStock {
             const lignes = await this._verrouillerLot(conn, id_entrepot, numero_lot);
             for (const t of lignes) {
                 try {
-                    await this._executer(conn, t, id_utilisateur);
+                    await this._appliquer(conn, t, id_utilisateur);
                 } catch (e) {
-                    const [pr] = await conn.execute(`SELECT nom FROM produits_entrepot WHERE id_produit_entrepot = ?`, [t.id_produit_entrepot]);
+                    const [pr] = t.sens === 'vers_entrepot'
+                        ? await conn.execute(`SELECT nom FROM produits WHERE id_produit = ?`, [t.id_produit_destination])
+                        : await conn.execute(`SELECT nom FROM produits_entrepot WHERE id_produit_entrepot = ?`, [t.id_produit_entrepot]);
                     e.message = `${pr[0]?.nom || 'Produit'} : ${e.message}`;
                     throw e;
                 }
@@ -810,6 +823,356 @@ class TransfertStock {
     }
 
     /* ============================================================
+       SENS INVERSE : MON MAGASIN -> ENTREPÔT
+       ============================================================ */
+
+    /** Produit de l'entrepôt équivalent (nom + marque + modèle, comparés par leur nom) ou null */
+    static async _equivalentEntrepot(conn, id_produit, id_entrepot) {
+        const [rows] = await conn.execute(
+            `SELECT pe.id_produit_entrepot, pe.quantite_stock, ue.nom AS unite_nom
+               FROM produits p
+               LEFT JOIN marques ma ON ma.id_marque = p.id_marque
+               LEFT JOIN modeles mo ON mo.id_modele = p.id_modele
+               JOIN produits_entrepot pe
+                 ON pe.id_entrepot = ? AND pe.actif = 1
+                AND LOWER(TRIM(pe.nom)) = LOWER(TRIM(p.nom))
+               LEFT JOIN marques mae ON mae.id_marque = pe.id_marque
+               LEFT JOIN modeles moe ON moe.id_modele = pe.id_modele
+               LEFT JOIN unites ue ON ue.id_unite = pe.id_unite
+              WHERE p.id_produit = ?
+                AND LOWER(TRIM(COALESCE(mae.nom, ''))) = LOWER(TRIM(COALESCE(ma.nom, '')))
+                AND LOWER(TRIM(COALESCE(moe.nom, ''))) = LOWER(TRIM(COALESCE(mo.nom, '')))
+              ORDER BY pe.id_produit_entrepot
+              LIMIT 1`,
+            [id_entrepot, id_produit]
+        );
+        return rows[0] || null;
+    }
+
+    /** Produit du magasin (avec unité de base), éventuellement verrouillé */
+    static async _produitMagasin(conn, id_produit, id_utilisateur, lock = false) {
+        const [rows] = await conn.execute(
+            `SELECT p.*, u.nom AS unite_nom
+               FROM produits p
+               LEFT JOIN unites u ON u.id_unite = p.id_unite
+              WHERE p.id_produit = ? AND p.id_utilisateur = ? AND p.supprime_le IS NULL
+              ${lock ? 'FOR UPDATE' : ''}`,
+            [id_produit, id_utilisateur]
+        );
+        return rows[0] || null;
+    }
+
+    /**
+     * Produits de MON magasin en stock, prêts à partir vers l'entrepôt, avec leurs unités
+     * de vente et, s'il existe, le produit équivalent de l'entrepôt (sinon il sera créé).
+     */
+    static async getProduitsAEnvoyer(id_entrepot, id_utilisateur) {
+        const [produits] = await pool.execute(
+            `SELECT p.id_produit, p.nom, p.quantite_stock, p.prix_achat, p.prix_vente,
+                    ma.nom AS marque_nom, mo.nom AS modele_nom, c.nom AS categorie_nom,
+                    u.nom AS unite_nom, u.symbole AS unite_symbole
+               FROM produits p
+               LEFT JOIN marques ma ON ma.id_marque = p.id_marque
+               LEFT JOIN modeles mo ON mo.id_modele = p.id_modele
+               LEFT JOIN categories c ON c.id_categorie = p.id_categorie
+               LEFT JOIN unites u ON u.id_unite = p.id_unite
+              WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL AND p.quantite_stock > 0
+              ORDER BY p.nom ASC`,
+            [id_utilisateur]
+        );
+        if (produits.length === 0) return [];
+
+        const ids = produits.map((p) => p.id_produit);
+        const [unites] = await pool.query(
+            `SELECT id_unite_vente, id_produit, nom, quantite_base, est_principal
+               FROM unites_vente WHERE id_produit IN (?) AND actif = 1
+              ORDER BY quantite_base DESC`,
+            [ids]
+        );
+        const [equivalents] = await pool.query(
+            `SELECT p.id_produit, MIN(pe.id_produit_entrepot) AS id_produit_entrepot,
+                    MAX(pe.quantite_stock) AS stock_entrepot
+               FROM produits p
+               LEFT JOIN marques ma ON ma.id_marque = p.id_marque
+               LEFT JOIN modeles mo ON mo.id_modele = p.id_modele
+               JOIN produits_entrepot pe
+                 ON pe.id_entrepot = ? AND pe.actif = 1
+                AND LOWER(TRIM(pe.nom)) = LOWER(TRIM(p.nom))
+               LEFT JOIN marques mae ON mae.id_marque = pe.id_marque
+               LEFT JOIN modeles moe ON moe.id_modele = pe.id_modele
+              WHERE p.id_produit IN (?)
+                AND LOWER(TRIM(COALESCE(mae.nom, ''))) = LOWER(TRIM(COALESCE(ma.nom, '')))
+                AND LOWER(TRIM(COALESCE(moe.nom, ''))) = LOWER(TRIM(COALESCE(mo.nom, '')))
+              GROUP BY p.id_produit`,
+            [id_entrepot, ids]
+        );
+        const uParP = new Map();
+        unites.forEach((u) => {
+            if (!uParP.has(u.id_produit)) uParP.set(u.id_produit, []);
+            uParP.get(u.id_produit).push({
+                id_unite_vente: u.id_unite_vente, nom: u.nom,
+                quantite_base: parseFloat(u.quantite_base) || 1, est_principal: !!u.est_principal,
+            });
+        });
+        const eqParP = new Map(equivalents.map((e) => [e.id_produit, e]));
+        return produits.map((p) => {
+            const eq = eqParP.get(p.id_produit);
+            return {
+                ...p,
+                quantite_stock: parseFloat(p.quantite_stock) || 0,
+                unites_vente: uParP.get(p.id_produit) || [],
+                existe_dans_entrepot: !!eq,
+                stock_entrepot: eq ? parseFloat(eq.stock_entrepot) || 0 : 0,
+            };
+        });
+    }
+
+    /**
+     * Envoi de produits de MON magasin vers un entrepôt (un panier, tout ou rien).
+     * items : [{ id_produit, id_unite_vente?, quantite_saisie }]
+     * Mon entrepôt -> appliqué tout de suite ; sinon demande en attente du propriétaire.
+     */
+    static async createVersEntrepot({ id_entrepot, id_utilisateur, items, date_transfert = null, motif = null, notes = null }) {
+        if (!Array.isArray(items) || items.length === 0) throw fail('Choisissez au moins un produit');
+        const vus = new Set();
+        for (const it of items) {
+            const cle = String(it.id_produit);
+            if (vus.has(cle)) throw fail('Un produit apparaît deux fois dans la liste');
+            vus.add(cle);
+        }
+        const dateT = /^\d{4}-\d{2}-\d{2}$/.test(date_transfert || '') ? date_transfert : today();
+
+        const conn = await pool.getConnection();
+        try {
+            await conn.beginTransaction();
+
+            const proprietaire = await this.getProprietaire(id_entrepot, conn);
+            if (proprietaire === null) throw fail('Entrepôt introuvable', 404);
+            const estProprietaire = proprietaire === Number(id_utilisateur);
+
+            const [mag] = await conn.execute(
+                `SELECT MIN(id_magasin) AS id_magasin FROM magasins WHERE id_utilisateur = ? AND actif = 1`,
+                [id_utilisateur]
+            );
+            if (!mag[0]?.id_magasin) throw fail("Vous n'avez pas de magasin configuré");
+
+            const numero_lot = await this._prochainNumeroLot(conn, id_entrepot);
+            const resultats = [];
+
+            for (const it of items) {
+                const p = await this._produitMagasin(conn, it.id_produit, id_utilisateur);
+                if (!p) throw fail('Produit introuvable dans votre magasin', 404);
+                try {
+                    const qSaisie = parseFloat(it.quantite_saisie);
+                    if (!(qSaisie > 0)) throw fail('La quantité doit être supérieure à 0');
+
+                    // Unité choisie (unités de vente du magasin), sinon unité de base
+                    let uv = { nom: p.unite_nom || 'Unité', base: 1 };
+                    if (it.id_unite_vente) {
+                        const [uRows] = await conn.execute(
+                            `SELECT nom, quantite_base FROM unites_vente
+                              WHERE id_unite_vente = ? AND id_produit = ? AND actif = 1`,
+                            [it.id_unite_vente, p.id_produit]
+                        );
+                        if (uRows.length === 0) throw fail('Unité de vente introuvable pour ce produit');
+                        uv = { nom: uRows[0].nom, base: parseFloat(uRows[0].quantite_base) || 1 };
+                    }
+                    const quantite = round2(qSaisie * uv.base);
+                    const stock = parseFloat(p.quantite_stock) || 0;
+                    if (stock < quantite) {
+                        throw fail(`Stock insuffisant : ${stock} disponible(s), ${quantite} demandé(s)`, 400, 'STOCK_INSUFFISANT');
+                    }
+
+                    const eq = await this._equivalentEntrepot(conn, p.id_produit, id_entrepot);
+                    const uniteForcee = eq && norm(eq.unite_nom) && norm(p.unite_nom) && norm(eq.unite_nom) !== norm(p.unite_nom) ? 1 : 0;
+
+                    const numero = await this._prochainNumero(conn, id_entrepot);
+                    const [ins] = await conn.execute(
+                        `INSERT INTO transferts_stock
+                            (numero_transfert, numero_lot, sens, id_entrepot_source, id_produit_entrepot,
+                             id_magasin_destination, id_utilisateur_destination,
+                             id_produit_destination, mode_destination, unite_forcee,
+                             quantite, id_unite_vente_entrepot, nom_unite_vente, quantite_base, quantite_saisie,
+                             date_transfert, statut, motif, notes)
+                         VALUES (?, ?, 'vers_entrepot', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'en_attente', ?, ?)`,
+                        [
+                            numero, numero_lot, id_entrepot, eq ? eq.id_produit_entrepot : null,
+                            mag[0].id_magasin, id_utilisateur,
+                            p.id_produit, eq ? 'existant' : 'creer', uniteForcee,
+                            quantite, uv.nom, uv.base, qSaisie,
+                            dateT, motif ? String(motif).slice(0, 200) : null, notes || null,
+                        ]
+                    );
+
+                    let statut = 'en_attente';
+                    if (estProprietaire) {
+                        const t = await this._lock(conn, ins.insertId);
+                        await this._executerVersEntrepot(conn, t, id_utilisateur);
+                        statut = 'valide';
+                    }
+                    resultats.push({ id_transfert: ins.insertId, numero_transfert: numero, numero_lot, statut, produit: p.nom });
+                } catch (e) {
+                    e.message = `${p.nom} : ${e.message}`;
+                    throw e;
+                }
+            }
+
+            await conn.commit();
+            return { numero_lot, applique: estProprietaire, resultats };
+        } catch (error) {
+            await conn.rollback();
+            throw error;
+        } finally {
+            conn.release();
+        }
+    }
+
+    /**
+     * Applique un envoi MAGASIN -> ENTREPÔT : stock du magasin ↓ puis stock de l'entrepôt ↑
+     * (le produit est créé dans l'entrepôt s'il n'y existe pas encore).
+     * À appeler DANS une transaction, avec le transfert verrouillé et « en_attente ».
+     */
+    static async _executerVersEntrepot(conn, t, id_approbateur) {
+        const expediteur = Number(t.id_utilisateur_destination);
+        const quantite = parseFloat(t.quantite) || 0;
+        const id_entrepot = Number(t.id_entrepot_source);
+
+        /* ---- 1) Magasin : stock revérifié sous verrou, puis ↓ ---- */
+        const p = await this._produitMagasin(conn, t.id_produit_destination, expediteur, true);
+        if (!p) throw fail("Ce produit n'existe plus dans le magasin : refusez la demande", 409, 'PRODUIT_MAGASIN_INTROUVABLE');
+        const ancienMag = parseFloat(p.quantite_stock) || 0;
+        if (ancienMag < quantite) {
+            throw fail(`Stock insuffisant dans le magasin : ${ancienMag} disponible(s), ${quantite} demandé(s)`, 409, 'STOCK_INSUFFISANT');
+        }
+        const nouveauMag = round2(ancienMag - quantite);
+        await conn.execute(
+            `UPDATE produits SET quantite_stock = ?, statut = IF(? > 0, 'disponible', 'rupture')
+              WHERE id_produit = ? AND id_utilisateur = ?`,
+            [nouveauMag, nouveauMag, p.id_produit, expediteur]
+        );
+        await conn.execute(
+            `INSERT INTO sorties_stock
+                (id_utilisateur, reference, date_sortie, id_produit, nom_unite_vente, quantite_base,
+                 quantite, quantite_totale_base, type_sortie, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'transfert', ?)`,
+            [
+                expediteur, t.numero_transfert, today(), p.id_produit,
+                t.nom_unite_vente || p.unite_nom || 'Unité', parseFloat(t.quantite_base) || 1,
+                parseFloat(t.quantite_saisie) || quantite, quantite,
+                `Transfert ${t.numero_transfert} vers l'entrepôt`,
+            ]
+        );
+        await conn.execute(
+            `INSERT INTO mouvements_stock
+                (id_utilisateur, id_produit, type_mouvement, quantite,
+                 ancienne_quantite, nouvelle_quantite, id_reference, type_reference, notes)
+             VALUES (?, ?, 'sortie', ?, ?, ?, ?, 'transfert', ?)`,
+            [expediteur, p.id_produit, quantite, ancienMag, nouveauMag, t.id_transfert,
+             `Transfert ${t.numero_transfert} vers l'entrepôt`]
+        );
+
+        /* ---- 2) Entrepôt : produit existant (ou équivalent apparu depuis), sinon création ---- */
+        let idPe = t.id_produit_entrepot ? Number(t.id_produit_entrepot) : null;
+        if (!idPe) {
+            const eq = await this._equivalentEntrepot(conn, p.id_produit, id_entrepot);
+            if (eq) idPe = eq.id_produit_entrepot;
+        }
+        let ancienEnt = 0;
+        let cree = false;
+        if (idPe) {
+            const pe = await this._produitEntrepot(conn, idPe, id_entrepot, true);
+            if (!pe) throw fail("Le produit de l'entrepôt n'existe plus : refusez la demande", 409, 'PRODUIT_ENTREPOT_INTROUVABLE');
+            ancienEnt = parseFloat(pe.quantite_stock) || 0;
+        } else {
+            // Catalogue de l'entrepôt : référentiels du propriétaire de l'entrepôt
+            const proprio = await this.getProprietaire(id_entrepot, conn);
+            const idCat    = await this._mapRef(conn, 'categories', 'id_categorie', p.id_categorie, proprio);
+            const idMarque = await this._mapRef(conn, 'marques',    'id_marque',    p.id_marque,    proprio);
+            const idModele = await this._mapRef(conn, 'modeles',    'id_modele',    p.id_modele,    proprio);
+            const idUnite  = await this._mapRef(conn, 'unites',     'id_unite',     p.id_unite,     proprio);
+            const [ins] = await conn.execute(
+                `INSERT INTO produits_entrepot
+                    (id_entrepot, id_utilisateur, nom, description, id_categorie, id_marque, id_modele,
+                     id_unite, id_fournisseur, prix_achat, prix_vente,
+                     quantite_stock, quantite_minimale, quantite_maximale)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?)`,
+                [
+                    id_entrepot, proprio, p.nom, p.description || null,
+                    idCat, idMarque, idModele, idUnite,
+                    parseFloat(p.prix_achat) || 0, parseFloat(p.prix_vente) || 0,
+                    parseFloat(p.quantite_minimale) || 0, parseFloat(p.quantite_maximale) || 0,
+                ]
+            );
+            idPe = ins.insertId;
+            cree = true;
+            const [uv] = await conn.execute(
+                `SELECT nom, quantite_base, prix_vente, prix_achat, est_principal
+                   FROM unites_vente WHERE id_produit = ? AND actif = 1
+                  ORDER BY est_principal DESC, id_unite_vente ASC`,
+                [p.id_produit]
+            );
+            for (const u of uv) {
+                await conn.execute(
+                    `INSERT INTO unites_vente_entrepot
+                        (id_produit_entrepot, nom, quantite_base, prix_vente, prix_achat, est_principal, actif)
+                     VALUES (?, ?, ?, ?, ?, ?, 1)`,
+                    [idPe, u.nom, parseFloat(u.quantite_base) || 1,
+                     parseFloat(u.prix_vente) || 0, parseFloat(u.prix_achat) || 0, u.est_principal ? 1 : 0]
+                );
+            }
+        }
+
+        const nouveauEnt = round2(ancienEnt + quantite);
+        await conn.execute(
+            `UPDATE produits_entrepot SET quantite_stock = ? WHERE id_produit_entrepot = ?`,
+            [nouveauEnt, idPe]
+        );
+        await conn.execute(
+            `INSERT INTO mouvements_entrepot
+                (id_entrepot, id_produit_entrepot, id_utilisateur, type_mouvement,
+                 quantite, ancienne_quantite, nouvelle_quantite,
+                 nom_unite_vente, quantite_base, quantite_saisie,
+                 type_reference, id_reference, notes)
+             VALUES (?, ?, ?, 'entree', ?, ?, ?, ?, ?, ?, 'transfert', ?, ?)`,
+            [
+                id_entrepot, idPe, id_approbateur, quantite, ancienEnt, nouveauEnt,
+                t.nom_unite_vente || p.unite_nom || 'Unité', parseFloat(t.quantite_base) || 1,
+                parseFloat(t.quantite_saisie) || quantite,
+                t.id_transfert, `Transfert ${t.numero_transfert} depuis le magasin`,
+            ]
+        );
+        await conn.execute(
+            `INSERT INTO entrees_stock_entrepot
+                (id_entrepot, id_utilisateur, reference, id_produit_entrepot, nom_unite_vente,
+                 quantite_base, quantite, quantite_totale_base, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                id_entrepot, id_approbateur, t.numero_transfert, idPe,
+                t.nom_unite_vente || p.unite_nom || 'Unité', parseFloat(t.quantite_base) || 1,
+                parseFloat(t.quantite_saisie) || quantite, quantite,
+                `Transfert ${t.numero_transfert} depuis le magasin`,
+            ]
+        );
+
+        /* ---- 3) Clôture ---- */
+        await conn.execute(
+            `UPDATE transferts_stock
+                SET statut = 'valide', id_produit_entrepot = ?,
+                    id_utilisateur_validateur = ?, date_validation = NOW()
+              WHERE id_transfert = ?`,
+            [idPe, id_approbateur, t.id_transfert]
+        );
+        return { id_produit_entrepot: idPe, cree };
+    }
+
+    /** Applique un transfert approuvé, quel que soit son sens */
+    static _appliquer(conn, t, id_approbateur) {
+        return t.sens === 'vers_entrepot'
+            ? this._executerVersEntrepot(conn, t, id_approbateur)
+            : this._executer(conn, t, id_approbateur);
+    }
+
+    /* ============================================================
        LISTES
        Le propriétaire voit toutes les demandes de l'entrepôt ;
        un membre ne voit que les siennes.
@@ -830,9 +1193,10 @@ class TransfertStock {
 
         const [rows] = await pool.execute(
             `SELECT t.*,
-                    pe.nom AS produit_nom, pe.quantite_stock AS stock_entrepot,
-                    ma.nom AS marque_nom, mo.nom AS modele_nom,
-                    un.nom AS unite_nom, un.symbole AS unite_symbole,
+                    COALESCE(pe.nom, p.nom) AS produit_nom, pe.quantite_stock AS stock_entrepot,
+                    p.quantite_stock AS stock_magasin,
+                    COALESCE(ma.nom, mam.nom) AS marque_nom, COALESCE(mo.nom, mom.nom) AS modele_nom,
+                    COALESCE(un.nom, unm.nom) AS unite_nom, COALESCE(un.symbole, unm.symbole) AS unite_symbole,
                     dem.fullname AS demandeur_nom,
                     mg.nom_commercial AS magasin_nom, mg.ville AS magasin_ville,
                     p.nom AS produit_destination_nom,
@@ -841,13 +1205,16 @@ class TransfertStock {
                FROM transferts_stock t
                JOIN entrepots e ON e.id_entrepot = t.id_entrepot_source
                LEFT JOIN utilisateurs val ON val.id_utilisateur = t.id_utilisateur_validateur
-               JOIN produits_entrepot pe ON pe.id_produit_entrepot = t.id_produit_entrepot
+               LEFT JOIN produits_entrepot pe ON pe.id_produit_entrepot = t.id_produit_entrepot
                LEFT JOIN marques ma ON ma.id_marque = pe.id_marque
                LEFT JOIN modeles mo ON mo.id_modele = pe.id_modele
                LEFT JOIN unites un  ON un.id_unite  = pe.id_unite
                JOIN utilisateurs dem ON dem.id_utilisateur = t.id_utilisateur_destination
                LEFT JOIN magasins mg ON mg.id_magasin = t.id_magasin_destination
                LEFT JOIN produits p ON p.id_produit = t.id_produit_destination
+               LEFT JOIN marques mam ON mam.id_marque = p.id_marque
+               LEFT JOIN modeles mom ON mom.id_modele = p.id_modele
+               LEFT JOIN unites unm  ON unm.id_unite  = p.id_unite
               WHERE t.id_entrepot_source = ?${filtre}
               ORDER BY (t.statut = 'en_attente') DESC, t.date_creation DESC, t.id_transfert DESC
               LIMIT 500`,
@@ -874,9 +1241,10 @@ class TransfertStock {
         const [rows] = await pool.execute(
             `SELECT t.*,
                     (e.id_utilisateur_proprietaire = ?) AS est_proprietaire,
-                    pe.nom AS produit_nom, pe.quantite_stock AS stock_entrepot,
-                    ma.nom AS marque_nom, mo.nom AS modele_nom,
-                    un.nom AS unite_nom, un.symbole AS unite_symbole,
+                    COALESCE(pe.nom, p.nom) AS produit_nom, pe.quantite_stock AS stock_entrepot,
+                    p.quantite_stock AS stock_magasin,
+                    COALESCE(ma.nom, mam.nom) AS marque_nom, COALESCE(mo.nom, mom.nom) AS modele_nom,
+                    COALESCE(un.nom, unm.nom) AS unite_nom, COALESCE(un.symbole, unm.symbole) AS unite_symbole,
                     dem.fullname AS demandeur_nom,
                     mg.nom_commercial AS magasin_nom, mg.ville AS magasin_ville,
                     p.nom AS produit_destination_nom,
@@ -885,13 +1253,16 @@ class TransfertStock {
                FROM transferts_stock t
                JOIN entrepots e ON e.id_entrepot = t.id_entrepot_source AND e.actif = 1
                LEFT JOIN utilisateurs val ON val.id_utilisateur = t.id_utilisateur_validateur
-               JOIN produits_entrepot pe ON pe.id_produit_entrepot = t.id_produit_entrepot
+               LEFT JOIN produits_entrepot pe ON pe.id_produit_entrepot = t.id_produit_entrepot
                LEFT JOIN marques ma ON ma.id_marque = pe.id_marque
                LEFT JOIN modeles mo ON mo.id_modele = pe.id_modele
                LEFT JOIN unites un  ON un.id_unite  = pe.id_unite
                JOIN utilisateurs dem ON dem.id_utilisateur = t.id_utilisateur_destination
                LEFT JOIN magasins mg ON mg.id_magasin = t.id_magasin_destination
                LEFT JOIN produits p ON p.id_produit = t.id_produit_destination
+               LEFT JOIN marques mam ON mam.id_marque = p.id_marque
+               LEFT JOIN modeles mom ON mom.id_modele = p.id_modele
+               LEFT JOIN unites unm  ON unm.id_unite  = p.id_unite
               WHERE (e.id_utilisateur_proprietaire = ? OR t.id_utilisateur_destination = ?)${filtre}
               ORDER BY (t.statut = 'en_attente') DESC, t.date_creation DESC, t.id_transfert DESC
               LIMIT 1000`,

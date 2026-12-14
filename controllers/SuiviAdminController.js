@@ -24,6 +24,12 @@ class SuiviAdminController {
     static async revenus(req, res) {
         try { return res.json({ success: true, ...(await Suivi.revenus()) }); } catch (e) { return erreur(res, e, 'revenus'); }
     }
+    static async recherche(req, res) {
+        try { return res.json({ success: true, resultats: await Suivi.recherche(req.query.q) }); } catch (e) { return erreur(res, e, 'recherche'); }
+    }
+    static async equipe(req, res) {
+        try { return res.json({ success: true, ...(await Suivi.equipe(req.params.id)) }); } catch (e) { return erreur(res, e, 'equipe'); }
+    }
     static async apercu(req, res) {
         try { return res.json({ success: true, ...(await Suivi.apercu()) }); } catch (e) { return erreur(res, e, 'apercu'); }
     }
