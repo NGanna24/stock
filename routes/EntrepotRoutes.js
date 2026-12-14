@@ -23,6 +23,7 @@ router.post('/:id/regenerer-code', authenticateToken, EntrepotController.regener
 // Membres
 router.get('/:id/membres', authenticateToken, EntrepotController.getMembres);
 router.delete('/:id/membres/:idMembre', authenticateToken, EntrepotController.retirerMembre);
+router.post('/:id/quitter', authenticateToken, EntrepotController.quitter);
 
 // Produits partagés
 router.get('/:id/produits', authenticateToken, EntrepotController.getProduits);

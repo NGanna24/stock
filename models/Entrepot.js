@@ -296,7 +296,10 @@ class Entrepot {
         const updates = [];
         const values = [];
 
-        if (nom !== undefined) { updates.push('nom = ?'); values.push(nom.trim()); }
+        if (nom !== undefined) {
+            if (!String(nom).trim()) throw new Error("Le nom de l'entrepôt est obligatoire");
+            updates.push('nom = ?'); values.push(String(nom).trim().slice(0, 150));
+        }
         if (adresse !== undefined) { updates.push('adresse = ?'); values.push(adresse || null); }
         if (ville !== undefined) { updates.push('ville = ?'); values.push(ville || null); }
         if (pays !== undefined) { updates.push('pays = ?'); values.push(pays || null); }
@@ -313,7 +316,7 @@ class Entrepot {
             values
         );
 
-        return await this.findById(id_entrepot);
+        return await this.findById(id_entrepot, id_utilisateur);
     }
 
     /**
@@ -346,19 +349,44 @@ class Entrepot {
             throw new Error('Seul le propriétaire peut retirer des membres');
         }
 
-        // Ne pas se retirer soi-même
+        // Le membre doit appartenir à CET entrepôt (sinon on pourrait retirer quelqu'un d'un autre entrepôt)
         const [rows] = await pool.execute(
-            'SELECT id_utilisateur FROM membres_entrepot WHERE id_membre = ?',
-            [id_membre]
+            'SELECT id_utilisateur, role_membre FROM membres_entrepot WHERE id_membre = ? AND id_entrepot = ? AND actif = TRUE',
+            [id_membre, id_entrepot]
         );
-        if (rows[0]?.id_utilisateur === id_utilisateur) {
+        if (!rows[0]) {
+            throw new Error('Membre introuvable dans cet entrepôt');
+        }
+        // Ne pas se retirer soi-même, ni le propriétaire
+        if (Number(rows[0].id_utilisateur) === Number(id_utilisateur) || rows[0].role_membre === 'proprietaire') {
             throw new Error('Vous ne pouvez pas vous retirer vous-même');
         }
 
         await pool.execute(
-            'UPDATE membres_entrepot SET actif = FALSE WHERE id_membre = ?',
-            [id_membre]
+            'UPDATE membres_entrepot SET actif = FALSE WHERE id_membre = ? AND id_entrepot = ?',
+            [id_membre, id_entrepot]
         );
+        return true;
+    }
+
+    /**
+     * ============================================================
+     * Quitter un entrepôt (membre, pas le propriétaire)
+     * ============================================================
+     */
+    static async quitter(id_entrepot, id_utilisateur) {
+        const isProprio = await this.isProprietaire(id_entrepot, id_utilisateur);
+        if (isProprio) {
+            throw new Error("Le propriétaire ne peut pas quitter son propre entrepôt");
+        }
+        const [r] = await pool.execute(
+            `UPDATE membres_entrepot SET actif = FALSE
+              WHERE id_entrepot = ? AND id_utilisateur = ? AND actif = TRUE`,
+            [id_entrepot, id_utilisateur]
+        );
+        if (r.affectedRows === 0) {
+            throw new Error("Vous n'êtes pas membre de cet entrepôt");
+        }
         return true;
     }
 }

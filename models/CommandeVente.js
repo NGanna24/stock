@@ -434,6 +434,7 @@ await connection.execute(
                             p.nom as produit_nom,
                             p.id_marque,
                             m.nom as marque_nom,
+                            md.nom as modele_nom,
                             p.id_unite,
                             u.symbole as unite_symbole,
                             u.nom as unite_nom,
@@ -442,6 +443,7 @@ await connection.execute(
                      FROM ligne_commande_vente lcv
                      LEFT JOIN produits p ON lcv.id_produit = p.id_produit
                      LEFT JOIN marques m ON p.id_marque = m.id_marque
+                     LEFT JOIN modeles md ON p.id_modele = md.id_modele
                      LEFT JOIN unites u ON p.id_unite = u.id_unite
                      LEFT JOIN unites_vente uv ON lcv.id_unite_vente = uv.id_unite_vente
                      WHERE lcv.id_commande = ?`,

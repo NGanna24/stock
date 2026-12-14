@@ -145,6 +145,19 @@ class EntrepotController {
     }
 
     /* ============================================================
+       Quitter un entrepôt (membre)
+       POST /api/entrepots/:id/quitter
+       ============================================================ */
+    static async quitter(req, res) {
+        try {
+            await Entrepot.quitter(req.params.id, req.workspaceId);
+            return res.status(200).json({ success: true, message: "Vous avez quitté l'entrepôt" });
+        } catch (error) {
+            return res.status(400).json({ success: false, message: error.message || "Impossible de quitter l'entrepôt" });
+        }
+    }
+
+    /* ============================================================
        Partager un produit dans l'entrepôt
        POST /api/entrepots/:id/produits
        ============================================================ */

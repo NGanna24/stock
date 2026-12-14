@@ -636,6 +636,20 @@ export async function executerMigrations(pool) {
                 await conn.query(`ALTER TABLE \`${table}\` ADD ${type === 'UNIQUE' ? 'UNIQUE ' : ''}INDEX \`${nom}\` ${colonnes}`);
             }
         }
+        // Sorties manuelles de l'entrepôt : nouveaux motifs (périmé, vente directe, usage interne)
+        {
+            const [r] = await conn.query(
+                `SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sorties_stock_entrepot' AND COLUMN_NAME = 'type_sortie'`
+            );
+            if (r.length && !String(r[0].COLUMN_TYPE).includes("'vente'")) {
+                await conn.query(
+                    `ALTER TABLE sorties_stock_entrepot MODIFY type_sortie
+                     ENUM('transfert','perte','casse','don','retour_fournisseur','autre','perime','vente','usage') NOT NULL DEFAULT 'transfert'`
+                );
+                console.log(' [Migration] sorties_stock_entrepot.type_sortie : motifs ajoutés');
+            }
+        }
         // Envoi magasin -> entrepôt : le produit de l'entrepôt peut rester vide tant qu'il est à créer
         {
             const [r] = await conn.query(
