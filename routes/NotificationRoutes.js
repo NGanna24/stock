@@ -10,6 +10,10 @@ router.delete('/appareils', authenticateToken, NotificationController.retirer);
 router.post('/test', authenticateToken, NotificationController.tester);
 router.post('/test-resume', authenticateToken, NotificationController.testerResume);
 
+// Ce que la personne veut recevoir : bonjour du matin, fêtes, rappel de caisse
+router.get('/preferences', authenticateToken, NotificationController.preferences);
+router.put('/preferences', authenticateToken, NotificationController.modifierPreferences);
+
 // Historique des notifications reçues (chacun ne voit que les siennes)
 router.get('/historique', authenticateToken, NotificationController.historique);
 router.get('/historique/non-lues', authenticateToken, NotificationController.nonLues);

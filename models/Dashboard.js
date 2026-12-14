@@ -403,7 +403,7 @@ class Dashboard {
             const [rows] = await pool.query(
                 `SELECT
                     p.id_produit,
-                    p.nom as produit_nom,
+                    p.nom as produit_nom, mdl.nom AS modele_nom,
                     p.id_unite,
                     u.nom as unite_nom,
                     u.symbole as unite_symbole,
@@ -415,10 +415,11 @@ class Dashboard {
                  LEFT JOIN marques m ON p.id_marque = m.id_marque
                  LEFT JOIN unites u ON p.id_unite = u.id_unite
                  JOIN commandes_vente cv ON lcv.id_commande = cv.id_commande
+                 LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
                  WHERE cv.date_commande >= DATE_SUB(CURDATE(), INTERVAL ${joursInt} DAY)
                    AND cv.statut != 'annulee'
                    AND cv.id_utilisateur = ?
-                 GROUP BY p.id_produit, p.nom, p.id_unite, u.nom, u.symbole, m.nom
+                 GROUP BY p.id_produit, p.nom, p.id_unite, u.nom, u.symbole, m.nom, mdl.nom
                  ORDER BY total_vendu_base DESC
                  LIMIT ${limitInt}`,
                 [id_utilisateur]
@@ -459,6 +460,7 @@ class Dashboard {
                 return {
                     id_produit: r.id_produit,
                     produit_nom: r.produit_nom,
+                    modele_nom: r.modele_nom || null,
                     marque_nom: r.marque_nom,
                     unite_nom: r.unite_nom,
                     unite_symbole: r.unite_symbole,
@@ -484,20 +486,22 @@ class Dashboard {
 
         try {
             const [rupture] = await pool.execute(
-                `SELECT p.id_produit, p.nom, p.quantite_stock, p.quantite_minimale,
+                `SELECT p.id_produit, p.nom, mdl.nom AS modele_nom, p.quantite_stock, p.quantite_minimale,
                         u.nom AS unite_nom, u.symbole AS unite_symbole
                  FROM produits p
                  LEFT JOIN unites u ON p.id_unite = u.id_unite
+                 LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
                  WHERE (p.statut = 'rupture' OR p.quantite_stock <= 0) AND p.id_utilisateur = ? AND p.supprime_le IS NULL
                  ORDER BY p.nom ASC`,
                 [id_utilisateur]
             );
 
             const [stockBas] = await pool.execute(
-                `SELECT p.id_produit, p.nom, p.quantite_stock, p.quantite_minimale,
+                `SELECT p.id_produit, p.nom, mdl.nom AS modele_nom, p.quantite_stock, p.quantite_minimale,
                         u.nom AS unite_nom, u.symbole AS unite_symbole
                  FROM produits p
                  LEFT JOIN unites u ON p.id_unite = u.id_unite
+                 LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
                  WHERE p.quantite_stock > 0 AND p.quantite_stock <= p.quantite_minimale
                    AND p.id_utilisateur = ? AND p.supprime_le IS NULL
                  ORDER BY p.quantite_stock ASC`,
@@ -541,6 +545,7 @@ class Dashboard {
             const mapFn = (arr) => arr.map(r => ({
                 id_produit: r.id_produit,
                 produit_nom: r.nom,
+                modele_nom: r.modele_nom || null,
                 quantite_stock: parseFloat(r.quantite_stock) || 0,
                 quantite_minimale: parseFloat(r.quantite_minimale) || 0,
                 unite_nom: r.unite_nom,
@@ -577,7 +582,7 @@ class Dashboard {
                     m.ancienne_quantite, m.nouvelle_quantite,
                     m.type_reference, m.id_reference, m.notes, m.date_mouvement,
                     p.id_produit,
-                    p.nom as produit_nom, ma.nom as marque_nom,
+                    p.nom as produit_nom, mdl.nom AS modele_nom, ma.nom as marque_nom,
                     u.nom as unite_nom, u.symbole as unite_symbole,
                     ut.fullname as utilisateur_nom,
                     DATE_FORMAT(m.date_mouvement, '%d/%m/%Y %H:%i') as date_formatee
@@ -586,6 +591,7 @@ class Dashboard {
                  LEFT JOIN marques ma ON p.id_marque = ma.id_marque
                  LEFT JOIN unites u ON p.id_unite = u.id_unite
                  LEFT JOIN utilisateurs ut ON m.id_utilisateur = ut.id_utilisateur
+                 LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
                  WHERE m.id_utilisateur = ?
                  ORDER BY m.date_mouvement DESC
                  LIMIT ${limitInt}`,
@@ -637,6 +643,7 @@ class Dashboard {
                 date_formatee: r.date_formatee,
                 id_produit: r.id_produit,
                 produit_nom: r.produit_nom,
+                modele_nom: r.modele_nom || null,
                 marque_nom: r.marque_nom,
                 unite_nom: r.unite_nom,
                 unite_symbole: r.unite_symbole,

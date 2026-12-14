@@ -66,6 +66,7 @@ import CompteFournisseurRoutes from './routes/CompteFournisseurRoutes.js';
 import ReglagesDocumentsRoutes from './routes/ReglagesDocumentsRoutes.js';
 import AbonnementAdminRoutes from './routes/AbonnementAdminRoutes.js';
 import SuiviAdminRoutes from './routes/SuiviAdminRoutes.js';
+import MessagesAdminRoutes from './routes/MessagesAdminRoutes.js';
 import { journalSuperAdmin } from './middleware/journalSuperAdmin.js';
 import { maintenance } from './middleware/maintenance.js';
 import { plateformePublique, plateformeAdmin } from './routes/PlateformeRoutes.js';
@@ -222,6 +223,7 @@ app.use('/api/super-admin/utilisateurs', authenticateSuperAdmin, journalSuperAdm
 app.use('/api/super-admin/abonnements', authenticateSuperAdmin, journalSuperAdmin, AbonnementAdminRoutes);
 app.use('/api/super-admin/suivi', authenticateSuperAdmin, journalSuperAdmin, SuiviAdminRoutes);
 app.use('/api/super-admin/plateforme', authenticateSuperAdmin, journalSuperAdmin, plateformeAdmin);
+app.use('/api/super-admin/messages', authenticateSuperAdmin, journalSuperAdmin, MessagesAdminRoutes);
 app.use('/api/super-admin/auth', SuperAdminAuthRoutes);
 app.use('/api', ProduitEntrepotRoutes); 
 app.use('/api', MouvementEntrepotRoutes);

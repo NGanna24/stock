@@ -445,7 +445,7 @@ class RetourFournisseur {
 
         const [lignes] = await pool.execute(
             `SELECT rl.*,
-                    COALESCE(p.nom, pe.nom) AS produit_nom,
+                    COALESCE(p.nom, pe.nom) AS produit_nom, mdl.nom AS modele_nom,
                     COALESCE(p.id_marque, pe.id_marque) AS id_marque,
                     m.nom AS marque_nom,
                     u.symbole AS unite_symbole,
@@ -455,7 +455,8 @@ class RetourFournisseur {
              LEFT JOIN produits_entrepot pe ON rl.id_produit_entrepot = pe.id_produit_entrepot
              LEFT JOIN marques m ON m.id_marque = COALESCE(p.id_marque, pe.id_marque)
              LEFT JOIN unites u ON u.id_unite = COALESCE(p.id_unite, pe.id_unite)
-             WHERE rl.id_retour = ?`,
+            LEFT JOIN modeles mdl ON mdl.id_modele = COALESCE(p.id_modele, pe.id_modele)
+            WHERE rl.id_retour = ?`,
             [id]
         );
 

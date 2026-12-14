@@ -813,7 +813,7 @@ class Reception {
 
             const [lignes] = await pool.execute(
                 `SELECT rl.*,
-                        COALESCE(p.nom, pe.nom) AS produit_nom,
+                        COALESCE(p.nom, pe.nom) AS produit_nom, mdl.nom AS modele_nom,
                         COALESCE(p.id_marque, pe.id_marque) AS id_marque,
                         m.nom AS marque_nom,
                         COALESCE(p.id_unite, pe.id_unite) AS id_unite,
@@ -828,7 +828,8 @@ class Reception {
                  LEFT JOIN unites u ON u.id_unite = COALESCE(p.id_unite, pe.id_unite)
                  LEFT JOIN unites_vente uv ON rl.id_unite_vente = uv.id_unite_vente
                  LEFT JOIN unites_vente_entrepot uve ON rl.id_unite_vente_entrepot = uve.id_unite_vente_entrepot
-                 WHERE rl.id_reception = ?`,
+                LEFT JOIN modeles mdl ON mdl.id_modele = COALESCE(p.id_modele, pe.id_modele)
+                WHERE rl.id_reception = ?`,
                 [id]
             );
 

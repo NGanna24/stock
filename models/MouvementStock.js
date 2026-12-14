@@ -164,7 +164,7 @@ static async enregistrer(data, connection, id_utilisateur) {
         // ✅ AJOUT : unite_nom + id_unite + unites_vente (pour StockSelector)
         let query = `
             SELECT m.*,
-                   p.nom AS produit_nom,
+                   p.nom AS produit_nom, mdl.nom AS modele_nom,
                    p.id_marque,
                    ma.nom AS marque_nom,
                    p.id_unite,
@@ -177,7 +177,8 @@ static async enregistrer(data, connection, id_utilisateur) {
             LEFT JOIN marques ma ON p.id_marque = ma.id_marque
             LEFT JOIN unites u ON p.id_unite = u.id_unite
             LEFT JOIN utilisateurs ut ON m.id_utilisateur = ut.id_utilisateur
-            WHERE m.id_utilisateur = ?
+           LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+           WHERE m.id_utilisateur = ?
         `;
         const params = [id_utilisateur];
 
@@ -264,7 +265,7 @@ static async enregistrer(data, connection, id_utilisateur) {
 
         const [rows] = await pool.execute(
             `SELECT m.*,
-                    p.nom AS produit_nom,
+                    p.nom AS produit_nom, mdl.nom AS modele_nom,
                     ma.nom AS marque_nom,
                     u.symbole AS unite_symbole,
                     u.nom AS unite_nom,
@@ -274,7 +275,8 @@ static async enregistrer(data, connection, id_utilisateur) {
              LEFT JOIN marques ma ON p.id_marque = ma.id_marque
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN utilisateurs ut ON m.id_utilisateur = ut.id_utilisateur
-             WHERE m.id_mouvement = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE m.id_mouvement = ?
                AND m.id_utilisateur = ?`,
             [id, id_utilisateur]
         );
@@ -341,7 +343,7 @@ static async enregistrer(data, connection, id_utilisateur) {
 
         const [rows] = await pool.query(
             `SELECT m.*,
-                    p.nom AS produit_nom,
+                    p.nom AS produit_nom, mdl.nom AS modele_nom,
                     ma.nom AS marque_nom,
                     u.symbole AS unite_symbole,
                     u.nom AS unite_nom,
@@ -352,7 +354,8 @@ static async enregistrer(data, connection, id_utilisateur) {
              LEFT JOIN marques ma ON p.id_marque = ma.id_marque
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              LEFT JOIN utilisateurs ut ON m.id_utilisateur = ut.id_utilisateur
-             WHERE m.id_utilisateur = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE m.id_utilisateur = ?
              ORDER BY m.date_mouvement DESC
              LIMIT ${limitInt}`,
             [id_utilisateur]

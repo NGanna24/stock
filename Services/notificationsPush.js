@@ -9,6 +9,8 @@
 //   3. Abonnement : 3 jours avant la fin, la veille, le jour même et le lendemain de l'expiration.
 //   4. Nouvelle vente : dès qu'une vente est enregistrée (ordinateur, téléphone d'un employé…).
 //      Le téléphone qui a fait la vente n'est pas prévenu (il a déjà sa confirmation).
+//   5. Messages à tout le monde (patrons et employés) : voir Services/notificationsAuto.js
+//      (annonces de la console, fêtes, bonjour du matin, rappel de caisse le soir).
 //
 // Chaque notification est aussi gardée dans la table notifications (historique visible
 // dans l'application, même si elle a été effacée du téléphone ou si le téléphone était éteint).
@@ -18,6 +20,7 @@
 import https from 'https';
 import { pool } from '../config/db.js';
 import Abonnement from '../models/Abonnement.js';
+import { tourAutomatique } from './notificationsAuto.js';
 
 const URL_EXPO = 'https://exp.host/--/api/v2/push/send';
 const INTERVALLE_MS = 10 * 60 * 1000;   // 10 minutes
@@ -95,6 +98,36 @@ export async function envoyer(jetons, { titre, texte, donnees = {} }) {
         }
     }
     return { envoyes };
+}
+
+/**
+ * Envoie des messages tous différents (prénom, boutique…) : [{ to, titre, texte, donnees }].
+ * Les jetons refusés par Expo sont désactivés. Renvoie le nombre de téléphones atteints.
+ */
+export async function envoyerLot(liste) {
+    const valides = (liste || []).filter((m) => /^(Exponent|Expo)PushToken\[.+\]$/.test(m.to || ''));
+    let envoyes = 0;
+    for (let i = 0; i < valides.length; i += 100) {
+        const lot = valides.slice(i, i + 100);
+        const messages = lot.map((m) => ({
+            to: m.to, title: m.titre, body: m.texte, data: m.donnees || {},
+            sound: 'default', priority: 'high', channelId: 'miyo',
+        }));
+        try {
+            const rep = await posterExpo(messages);
+            const tickets = Array.isArray(rep?.data) ? rep.data : [];
+            const morts = [];
+            tickets.forEach((t, k) => {
+                if (t?.status === 'ok') envoyes += 1;
+                else if (t?.details?.error === 'DeviceNotRegistered') morts.push(lot[k].to);
+            });
+            if (morts.length) await pool.query('UPDATE appareils_push SET actif = 0 WHERE jeton IN (?)', [morts]);
+            if (rep?.errors?.length) console.warn('⚠️ [Push] Expo :', rep.errors.map((e) => e.message).join(' | '));
+        } catch (e) {
+            console.warn('⚠️ [Push] envoi impossible :', e.message);
+        }
+    }
+    return envoyes;
 }
 
 /* ============================================================
@@ -397,10 +430,13 @@ export async function tourDeVerification(maintenant = new Date()) {
                 console.warn(`⚠️ [Push] boutique ${id} :`, e.message);
             }
         }
-        // Ménage : les anciennes clés « résumé » et « abonnement » ne servent plus
+        // Annonces programmées, fêtes, bonjour du matin, rappel de caisse
+        try { await tourAutomatique(maintenant); } catch (e) { console.warn('⚠️ [Push] messages automatiques :', e.message); }
+        // Ménage : les anciennes clés « résumé », « abonnement », « matin »… ne servent plus
         await pool.query(
             `DELETE FROM push_envois
-              WHERE (cle LIKE 'resume:%' OR cle LIKE 'abo:%') AND date_envoi < NOW() - INTERVAL 60 DAY`
+              WHERE (cle LIKE 'resume:%' OR cle LIKE 'abo:%' OR cle LIKE 'matin:%' OR cle LIKE 'fete:%' OR cle LIKE 'caisse:%')
+                AND date_envoi < NOW() - INTERVAL 60 DAY`
         );
         // Historique : on garde 90 jours
         await pool.query('DELETE FROM notifications WHERE date_creation < NOW() - INTERVAL 90 DAY');

@@ -154,11 +154,12 @@ class RetourClient {
                     lcv.quantite_totale_base,
                     lcv.prix_vente,
                     lcv.quantite_retournee_base,
-                    p.nom AS produit_nom,
+                    p.nom AS produit_nom, mdl.nom AS modele_nom,
                     p.quantite_stock
                  FROM ligne_commande_vente lcv
                  JOIN produits p ON lcv.id_produit = p.id_produit
-                 WHERE lcv.id_commande = ?`,
+                LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+                WHERE lcv.id_commande = ?`,
                 [id_commande_vente]
             );
 
@@ -524,12 +525,13 @@ class RetourClient {
             if (commande.statut === 'annulee') throw new Error('La vente a été annulée entre-temps : refusez ce retour');
 
             const [lignes] = await connection.execute(
-                `SELECT rcl.*, p.nom AS produit_nom,
+                `SELECT rcl.*, p.nom AS produit_nom, mdl.nom AS modele_nom,
                         lcv.quantite_totale_base AS vendu_base, lcv.quantite_retournee_base AS retourne_base
                    FROM retour_client_lignes rcl
                    JOIN produits p ON p.id_produit = rcl.id_produit
                    LEFT JOIN ligne_commande_vente lcv ON lcv.id_ligne_vente = rcl.id_ligne_commande_vente
-                  WHERE rcl.id_retour_client = ?
+                 LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+                 WHERE rcl.id_retour_client = ?
                   FOR UPDATE`,
                 [id]
             );
@@ -556,6 +558,7 @@ class RetourClient {
                     montant_rembourse: q * prixBase,
                     etat_produit: l.etat_produit || 'neuf',
                     produit_nom: l.produit_nom,
+                    modele_nom: l.modele_nom || null,
                 };
             });
             // Montant calculé à la demande (même arrondi que ce que la caissière a vu)
@@ -634,7 +637,7 @@ class RetourClient {
         const [lignes] = await pool.execute(
             `SELECT
                 rcl.*,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 p.description AS produit_description,
                 m.nom AS marque_nom,
                 uv.nom AS unite_vente_nom
@@ -642,7 +645,8 @@ class RetourClient {
              LEFT JOIN produits p ON rcl.id_produit = p.id_produit
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              LEFT JOIN unites_vente uv ON rcl.id_unite_vente = uv.id_unite_vente
-             WHERE rcl.id_retour_client = ?`,
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE rcl.id_retour_client = ?`,
             [id]
         );
 

@@ -222,7 +222,7 @@ class Benefice {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 m.nom AS marque_nom,
                 c.nom AS categorie_nom,
                 u.nom AS unite_nom,
@@ -274,10 +274,11 @@ class Benefice {
              LEFT JOIN categories c ON p.id_categorie = c.id_categorie
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              JOIN commandes_vente cv ON lcv.id_commande = cv.id_commande
-             WHERE cv.id_utilisateur = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE cv.id_utilisateur = ?
                AND cv.date_commande BETWEEN ? AND ?
                AND cv.statut != 'annulee'
-             GROUP BY p.id_produit, p.nom, m.nom, c.nom, u.nom, u.symbole, p.prix_achat, p.prix_vente
+             GROUP BY p.id_produit, p.nom, m.nom, c.nom, u.nom, u.symbole, p.prix_achat, p.prix_vente, mdl.nom
              ORDER BY benefice_calcule DESC`,
             [id_utilisateur, dateDebut, dateFin]
         );
@@ -328,6 +329,7 @@ class Benefice {
             return {
                 id_produit: r.id_produit,
                 produit_nom: r.produit_nom,
+                modele_nom: r.modele_nom || null,
                 marque_nom: r.marque_nom,
                 categorie_nom: r.categorie_nom,
                 unite_nom: r.unite_nom,
@@ -512,7 +514,7 @@ class Benefice {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 m.nom AS marque_nom,
                 SUM(lcv.quantite_totale_base) AS quantite_vendue,
                 SUM(lcv.montant_total) AS chiffre_affaires,
@@ -535,10 +537,11 @@ class Benefice {
              LEFT JOIN unites_vente uv ON lcv.id_unite_vente = uv.id_unite_vente
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              JOIN commandes_vente cv ON lcv.id_commande = cv.id_commande
-             WHERE cv.id_utilisateur = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE cv.id_utilisateur = ?
                AND cv.date_commande BETWEEN ? AND ?
                AND cv.statut != 'annulee'
-             GROUP BY p.id_produit, p.nom, m.nom
+             GROUP BY p.id_produit, p.nom, m.nom, mdl.nom
              ORDER BY benefice_calcule DESC
              LIMIT ${limitInt}`,
             [id_utilisateur, dateDebut, dateFin]
@@ -552,6 +555,7 @@ class Benefice {
             return {
                 id_produit: r.id_produit,
                 produit_nom: r.produit_nom,
+                modele_nom: r.modele_nom || null,
                 marque_nom: r.marque_nom,
                 quantite_vendue: parseFloat(r.quantite_vendue) || 0,
                 quantite_vendue_base: parseFloat(r.quantite_vendue) || 0,
@@ -643,7 +647,7 @@ class Benefice {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 m.nom AS marque_nom,
                 p.prix_achat,
                 p.prix_vente,
@@ -674,10 +678,11 @@ class Benefice {
              LEFT JOIN commandes_vente cv ON lcv.id_commande = cv.id_commande
                  AND cv.date_commande BETWEEN ? AND ?
                  AND cv.statut != 'annulee'
-             WHERE p.id_utilisateur = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ?
                AND p.prix_vente > 0
                AND p.prix_achat > 0
-             GROUP BY p.id_produit, p.nom, m.nom, p.prix_achat, p.prix_vente
+             GROUP BY p.id_produit, p.nom, m.nom, p.prix_achat, p.prix_vente, mdl.nom
              HAVING quantite_vendue > 0
              ORDER BY marge_pct DESC
              LIMIT ${limitInt}`,
@@ -716,6 +721,7 @@ class Benefice {
         return rows.map(r => ({
             id_produit: r.id_produit,
             produit_nom: r.produit_nom,
+            modele_nom: r.modele_nom || null,
             marque_nom: r.marque_nom,
             prix_achat: parseFloat(r.prix_achat) || 0,
             prix_vente: parseFloat(r.prix_vente) || 0,

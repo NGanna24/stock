@@ -508,7 +508,7 @@ class Inventaire {
         // ✅ 1. Charger les lignes de base (sans les unités de vente)
         const [lignes] = await pool.execute(
             `SELECT il.*,
-                    p.nom AS produit_nom,
+                    p.nom AS produit_nom, mdl.nom AS modele_nom,
                     p.id_marque,
                     p.prix_achat,
                     m.nom AS marque_nom,
@@ -519,7 +519,8 @@ class Inventaire {
              LEFT JOIN produits p ON il.id_produit = p.id_produit
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              LEFT JOIN unites un ON p.id_unite = un.id_unite
-             WHERE il.id_inventaire = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE il.id_inventaire = ?
              ORDER BY p.nom ASC`,
             [id]
         );

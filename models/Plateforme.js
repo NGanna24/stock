@@ -4,6 +4,7 @@
 // - maintenance (les patrons et employés ne peuvent plus travailler, avec un message)
 // - annonce affichée en haut de l'application des patrons
 // - version minimale de l'application mobile et lien de téléchargement
+// - messages automatiques sur les téléphones : bonjour du matin, fêtes, rappel de caisse le soir
 // Stockés dans un fichier sur le serveur (aucune table dans la base).
 import fs from 'fs/promises';
 import path from 'path';
@@ -12,10 +13,36 @@ import { fileURLToPath } from 'url';
 const DOSSIER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads', 'plateforme');
 const FICHIER = path.join(DOSSIER, 'reglages.json');
 
+// Messages du bonjour : un par jour, à tour de rôle.
+// {prenom} = prénom de la personne, {boutique} = nom de la boutique, {jour} = lundi, mardi…
+export const MESSAGES_MATIN = [
+    'Belle journée à vous et bonnes ventes chez {boutique} !',
+    'Que cette journée vous apporte beaucoup de clients.',
+    'Miyo vous souhaite une journée pleine de réussite.',
+    'Une nouvelle journée commence : bon courage et bonnes affaires !',
+    'Le travail paie : excellente journée chez {boutique}.',
+    'On vous souhaite des clients contents et une caisse bien remplie.',
+    'Que la journée soit douce et les ventes nombreuses.',
+    'Bon courage pour ce {jour} : chaque client compte !',
+    'Pensez à sourire à vos clients, ils reviendront. Bonne journée !',
+    'Une belle journée de ventes vous attend chez {boutique}.',
+    'Toute l\'équipe Miyo vous souhaite un excellent {jour}.',
+    'Prenez soin de vous et de vos clients. Bonne journée !',
+    'Nouvelle journée, nouvelles ventes : bonne chance !',
+    'Que Dieu bénisse votre commerce aujourd\'hui. Bonne journée !',
+];
+
+const DEFAUT_NOTIFICATIONS = () => ({
+    matin: { actif: true, heure: 7, messages: [...MESSAGES_MATIN] },
+    fetes: { actif: true },
+    caisse: { actif: true, heure: 21 },
+});
+
 const DEFAUT = () => ({
     maintenance: { active: false, message: 'Nous faisons une mise à jour pour améliorer Miyo. Nous revenons très vite.', fin_prevue: '' },
     annonce: { active: false, id: 0, titre: '', message: '', niveau: 'info', fin: '' },
     application: { version_min: '', lien: '', message: 'Une nouvelle version de Miyo est disponible. Installe-la pour continuer.' },
+    notifications: DEFAUT_NOTIFICATIONS(),
     date_modification: null,
 });
 
@@ -24,6 +51,29 @@ const bool = (v) => v === true || v === 1 || v === '1' || v === 'true';
 const dateOuVide = (v) => (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(v || '')) ? String(v) : '');
 const version = (v) => (/^\d+(\.\d+){0,2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
 const lien = (v) => { const s = texte(v, 300); return /^https?:\/\//i.test(s) ? s : ''; };
+const heure = (v, def) => { const h = parseInt(v, 10); return Number.isInteger(h) && h >= 0 && h <= 23 ? h : def; };
+
+/** Réglages des messages automatiques, complétés et nettoyés */
+function lireNotifications(brut = {}, avant = DEFAUT_NOTIFICATIONS()) {
+    const m = brut.matin || {};
+    const f = brut.fetes || {};
+    const c = brut.caisse || {};
+    const messages = Array.isArray(m.messages)
+        ? m.messages.map((x) => texte(x, 200)).filter(Boolean).slice(0, 60)
+        : avant.matin.messages;
+    return {
+        matin: {
+            actif: m.actif === undefined ? avant.matin.actif : bool(m.actif),
+            heure: m.heure === undefined ? avant.matin.heure : heure(m.heure, avant.matin.heure),
+            messages: messages.length ? messages : [...MESSAGES_MATIN],
+        },
+        fetes: { actif: f.actif === undefined ? avant.fetes.actif : bool(f.actif) },
+        caisse: {
+            actif: c.actif === undefined ? avant.caisse.actif : bool(c.actif),
+            heure: c.heure === undefined ? avant.caisse.heure : heure(c.heure, avant.caisse.heure),
+        },
+    };
+}
 
 let cache = null;
 
@@ -38,6 +88,7 @@ class Plateforme {
                 maintenance: { ...def.maintenance, ...(brut.maintenance || {}) },
                 annonce: { ...def.annonce, ...(brut.annonce || {}) },
                 application: { ...def.application, ...(brut.application || {}) },
+                notifications: lireNotifications(brut.notifications || {}),
             };
         } catch {
             cache = def;
@@ -73,6 +124,7 @@ class Plateforme {
                 lien: ap.lien === undefined ? a.application.lien : lien(ap.lien),
                 message: texte(ap.message ?? a.application.message, 300) || DEFAUT().application.message,
             },
+            notifications: d.notifications ? lireNotifications(d.notifications, a.notifications) : a.notifications,
             date_modification: new Date().toISOString(),
         };
         if (suivant.annonce.active && !suivant.annonce.message) suivant.annonce.active = false;

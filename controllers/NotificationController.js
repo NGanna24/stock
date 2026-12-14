@@ -198,6 +198,62 @@ class NotificationController {
             return res.status(500).json({ success: false, message: 'Erreur serveur' });
         }
     }
+
+    /* ============================================================
+       PRÉFÉRENCES : bonjour du matin, fêtes, rappel de caisse
+       (les annonces de Miyo arrivent toujours)
+       ============================================================ */
+
+    /** Ligne de préférences de la personne connectée */
+    static _cle(req) {
+        const employe = req.user.type === 'employe';
+        return [req.user.id_utilisateur, employe ? 'employe' : 'utilisateur', employe ? (Number(req.user.id_employe) || 0) : 0];
+    }
+
+    /** GET /api/notifications/preferences */
+    static async preferences(req, res) {
+        try {
+            const [rows] = await pool.query(
+                `SELECT matin, fetes, caisse FROM preferences_notifications
+                  WHERE id_utilisateur = ? AND type_compte = ? AND id_employe = ?`,
+                NotificationController._cle(req)
+            );
+            const p = rows[0] || { matin: 1, fetes: 1, caisse: 1 };
+            return res.json({ success: true, data: { matin: !!Number(p.matin), fetes: !!Number(p.fetes), caisse: !!Number(p.caisse) } });
+        } catch (error) {
+            console.error('NotificationController.preferences:', error);
+            return res.status(500).json({ success: false, message: 'Erreur serveur' });
+        }
+    }
+
+    /** PUT /api/notifications/preferences { matin?, fetes?, caisse? } */
+    static async modifierPreferences(req, res) {
+        try {
+            const b = req.body || {};
+            const val = (v) => (v === true || v === 1 || v === '1' || v === 'true' ? 1 : 0);
+            const cle = NotificationController._cle(req);
+            const [rows] = await pool.query(
+                'SELECT matin, fetes, caisse FROM preferences_notifications WHERE id_utilisateur = ? AND type_compte = ? AND id_employe = ?',
+                cle
+            );
+            const avant = rows[0] || { matin: 1, fetes: 1, caisse: 1 };
+            const p = {
+                matin: b.matin === undefined ? Number(avant.matin) : val(b.matin),
+                fetes: b.fetes === undefined ? Number(avant.fetes) : val(b.fetes),
+                caisse: b.caisse === undefined ? Number(avant.caisse) : val(b.caisse),
+            };
+            await pool.query(
+                `INSERT INTO preferences_notifications (id_utilisateur, type_compte, id_employe, matin, fetes, caisse)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE matin = VALUES(matin), fetes = VALUES(fetes), caisse = VALUES(caisse)`,
+                [...cle, p.matin, p.fetes, p.caisse]
+            );
+            return res.json({ success: true, message: 'Préférences enregistrées', data: { matin: !!p.matin, fetes: !!p.fetes, caisse: !!p.caisse } });
+        } catch (error) {
+            console.error('NotificationController.modifierPreferences:', error);
+            return res.status(500).json({ success: false, message: 'Erreur serveur' });
+        }
+    }
 }
 
 export default NotificationController;

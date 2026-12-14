@@ -17,7 +17,7 @@ class Alerte {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 p.quantite_stock,
                 p.quantite_minimale,
                 p.quantite_maximale,
@@ -60,7 +60,8 @@ class Alerte {
                 ON uv_principal.id_produit = p.id_produit
                 AND uv_principal.est_principal = TRUE
                 AND uv_principal.actif = TRUE
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND (
                     p.quantite_stock <= 0
                     OR p.quantite_stock <= p.quantite_minimale
@@ -273,7 +274,7 @@ class Alerte {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 p.quantite_stock,
                 p.quantite_minimale,
                 p.prix_achat,
@@ -294,7 +295,8 @@ class Alerte {
                 ON uv_principal.id_produit = p.id_produit
                 AND uv_principal.est_principal = TRUE
                 AND uv_principal.actif = TRUE
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_stock <= 0
              ORDER BY p.nom ASC`,
             [id_utilisateur]
@@ -351,7 +353,7 @@ class Alerte {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 p.quantite_stock,
                 p.quantite_minimale,
                 p.quantite_maximale,
@@ -373,7 +375,8 @@ class Alerte {
                 ON uv_principal.id_produit = p.id_produit
                 AND uv_principal.est_principal = TRUE
                 AND uv_principal.actif = TRUE
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_stock > 0
                AND p.quantite_stock <= p.quantite_minimale
              ORDER BY p.quantite_stock ASC`,

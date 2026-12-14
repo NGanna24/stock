@@ -87,7 +87,7 @@ class RapportVente {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 m.nom AS marque_nom,
                 c.nom AS categorie_nom,
                 u.nom AS unite_nom,
@@ -102,10 +102,11 @@ class RapportVente {
              LEFT JOIN categories c ON p.id_categorie = c.id_categorie
              LEFT JOIN unites u ON p.id_unite = u.id_unite
              JOIN commandes_vente cv ON lcv.id_commande = cv.id_commande
-             WHERE cv.id_utilisateur = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE cv.id_utilisateur = ?
                AND cv.date_commande BETWEEN ? AND ?
                AND cv.statut != 'annulee'
-             GROUP BY p.id_produit, p.nom, m.nom, c.nom, u.nom, u.symbole
+             GROUP BY p.id_produit, p.nom, m.nom, c.nom, u.nom, u.symbole, mdl.nom
              ORDER BY total_vendu_base DESC`,
             [id_utilisateur, dateDebut, dateFin]
         );
@@ -143,6 +144,7 @@ class RapportVente {
         return rows.map(r => ({
             id_produit: r.id_produit,
             produit_nom: r.produit_nom,
+            modele_nom: r.modele_nom || null,
             marque_nom: r.marque_nom,
             categorie_nom: r.categorie_nom,
             unite_nom: r.unite_nom,
@@ -278,13 +280,14 @@ class RapportVente {
         const [lignes] = await pool.query(
             `SELECT cv.id_commande, cv.numero_commande, cv.date_commande, cv.nomclient,
                     COALESCE(cv.vendeur_nom, 'Non renseigné') AS vendeur,
-                    p.nom AS produit, lcv.nom_unite_vente, lcv.quantite,
+                    p.nom AS produit, mdl.nom AS modele_nom, lcv.nom_unite_vente, lcv.quantite,
                     lcv.prix_catalogue, ROUND(${effectif}, 2) AS prix_vendu,
                     ROUND((lcv.prix_catalogue - ${effectif}) * lcv.quantite, 2) AS montant_baisse
              FROM ligne_commande_vente lcv
              JOIN commandes_vente cv ON cv.id_commande = lcv.id_commande
              JOIN produits p ON p.id_produit = lcv.id_produit
-             WHERE cv.id_utilisateur = ? AND cv.date_commande BETWEEN ? AND ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE cv.id_utilisateur = ? AND cv.date_commande BETWEEN ? AND ?
                AND cv.statut <> 'annulee'
                AND lcv.prix_catalogue IS NOT NULL AND lcv.prix_catalogue > ${effectif} + 0.5
              ORDER BY cv.date_commande DESC, cv.id_commande DESC

@@ -256,6 +256,7 @@ class AssistantAchat {
             return {
                 id_produit: p.id_produit,
                 produit_nom: p.produit_nom,
+                modele_nom: p.modele_nom || null,
                 marque_nom: p.marque_nom,
 
                 quantite_stock: stock,
@@ -479,6 +480,7 @@ class AssistantAchat {
             resultat.set(prop.id_produit, {
                 id_produit: prop.id_produit,
                 produit_nom: prop.produit_nom,
+                modele_nom: prop.modele_nom || null,
                 marque_nom: prop.marque_nom,
                 type_alerte: prop.type_alerte,
                 quantite_stock: prop.quantite_stock,
@@ -546,7 +548,7 @@ class AssistantAchat {
         const [produits] = await pool.execute(
             `SELECT
                 p.id_produit_entrepot,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 p.quantite_stock, p.quantite_minimale, p.quantite_maximale,
                 p.prix_achat AS produit_prix_achat,
                 m.nom AS marque_nom,
@@ -558,7 +560,8 @@ class AssistantAchat {
                LEFT JOIN marques m ON p.id_marque = m.id_marque
                LEFT JOIN unites u ON p.id_unite = u.id_unite
                LEFT JOIN fournisseurs f ON p.id_fournisseur = f.id_fournisseur
-              WHERE p.id_entrepot = ? AND p.actif = 1
+             LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+             WHERE p.id_entrepot = ? AND p.actif = 1
               ORDER BY f.nom ASC, p.nom ASC`,
             [id_entrepot]
         );
@@ -652,6 +655,7 @@ class AssistantAchat {
                 id_produit: p.id_produit_entrepot,          // clé utilisée par l'écran
                 id_produit_entrepot: p.id_produit_entrepot,
                 produit_nom: p.produit_nom,
+                modele_nom: p.modele_nom || null,
                 marque_nom: p.marque_nom,
                 id_fournisseur: p.id_fournisseur || null,
 

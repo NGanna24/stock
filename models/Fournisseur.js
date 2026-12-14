@@ -723,7 +723,7 @@ static async getProduitsRecus(id_fournisseur, id_utilisateur) {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom,
+                p.nom, mdl.nom AS modele_nom,
                 p.quantite_stock,
                 p.prix_achat,
                 p.id_unite,
@@ -755,12 +755,13 @@ static async getProduitsRecus(id_fournisseur, id_utilisateur) {
              INNER JOIN receptions r ON rl.id_reception = r.id_reception
              INNER JOIN commandes_achat ca ON r.id_commande_achat = ca.id_commande_achat
              LEFT JOIN unites u ON p.id_unite = u.id_unite
+             LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
              WHERE r.id_utilisateur = ?
                AND ca.id_fournisseur = ?
                AND r.statut != 'annulee'
                AND ca.statut != 'annulee'
              GROUP BY p.id_produit, p.nom, p.quantite_stock, p.prix_achat,
-                      p.id_unite, u.symbole, u.nom
+                      p.id_unite, u.symbole, u.nom, mdl.nom
              HAVING quantite_recue > 0`,
             [
                 id_fournisseur, id_utilisateur,   // sous-requête retours

@@ -226,14 +226,15 @@ class Client {
         );
 
         const [produits] = await pool.query(
-            `SELECT l.id_produit, p.nom, SUM(l.quantite) AS quantite, MAX(l.nom_unite_vente) AS unite,
+            `SELECT l.id_produit, p.nom, mdl.nom AS modele_nom, SUM(l.quantite) AS quantite, MAX(l.nom_unite_vente) AS unite,
                     SUM(l.quantite * l.prix_vente * (1 - COALESCE(l.remise, 0) / 100)) AS montant,
                     COUNT(DISTINCT l.id_commande) AS nb_ventes, MAX(cv.date_commande) AS dernier_achat
              FROM ligne_commande_vente l
              JOIN commandes_vente cv ON cv.id_commande = l.id_commande
              JOIN produits p ON p.id_produit = l.id_produit
+             LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
              WHERE cv.id_utilisateur = ? AND cv.id_client = ? AND cv.statut <> 'annulee'
-             GROUP BY l.id_produit, p.nom
+             GROUP BY l.id_produit, p.nom, mdl.nom
              ORDER BY montant DESC
              LIMIT 8`,
             [id_utilisateur, id]

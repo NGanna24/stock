@@ -63,6 +63,19 @@ async function decrire(req) {
         if (b.application?.version_min !== undefined) parts.push(`version minimale : ${b.application.version_min || 'aucune'}`);
         return { action: 'reglages', libelle: `Réglages de la plateforme modifiés${parts.length ? ` (${parts.join(', ')})` : ''}`, details: b };
     }
+    if (/\/super-admin\/messages\/annonces\/?$/.test(url) && req.method === 'POST') {
+        return { action: 'messages', libelle: `${b.date_prevue ? 'Annonce programmée' : 'Annonce envoyée sur les téléphones'} : « ${String(b.titre || '').slice(0, 80)} »`, details: { cible: b.cible, pays: b.pays, date_prevue: b.date_prevue || null } };
+    }
+    if ((m = url.match(/\/super-admin\/messages\/annonces\/(\d+)$/)) && req.method === 'DELETE') {
+        return { action: 'messages', libelle: 'Annonce programmée annulée', details: { id_annonce: Number(m[1]) } };
+    }
+    if (/\/super-admin\/messages\/fetes/.test(url)) {
+        const quoi = req.method === 'POST' ? 'ajoutée' : req.method === 'DELETE' ? 'supprimée' : 'modifiée';
+        return { action: 'messages', libelle: `Fête ${quoi}${b.nom ? ` : ${String(b.nom).slice(0, 80)}` : ''}`, details: b.nom ? { nom: b.nom, jour: b.jour, mois: b.mois, annee: b.annee || null } : null };
+    }
+    if (/\/super-admin\/messages\/reglages\/?$/.test(url) && req.method === 'PUT') {
+        return { action: 'messages', libelle: 'Réglages des messages automatiques modifiés', details: { matin: b.matin ? { actif: b.matin.actif, heure: b.matin.heure } : undefined, caisse: b.caisse, fetes: b.fetes } };
+    }
     if (/\/auth\/profil$/.test(url) && req.method === 'PUT') return { action: 'securite', libelle: 'Nom du compte de la console modifié', details: { fullname: b.fullname } };
     if (/\/auth\/change-password$/.test(url)) return { action: 'securite', libelle: 'Mot de passe de la console modifié' };
     if (/\/auth\/logout$/.test(url)) return { action: 'connexion', libelle: 'Déconnexion de la console' };

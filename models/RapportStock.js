@@ -191,6 +191,7 @@ class RapportStock {
         return rows.map(r => ({
             id_marque: r.id_marque,
             marque_nom: r.marque_nom,
+            modele_nom: r.modele_nom || null,
             nombre_produits: parseInt(r.nombre_produits) || 0,
             quantite_totale: parseFloat(r.quantite_totale) || 0,
             valeur_achat: parseFloat(r.valeur_achat) || 0
@@ -208,23 +209,25 @@ class RapportStock {
         }
 
         const [rupture] = await pool.execute(
-            `SELECT p.id_produit, p.nom AS produit_nom,
+            `SELECT p.id_produit, p.nom AS produit_nom, mdl.nom AS modele_nom,
                     p.quantite_stock, p.quantite_minimale,
                     u.nom AS unite_nom, u.symbole AS unite_symbole
              FROM produits p
              LEFT JOIN unites u ON p.id_unite = u.id_unite
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL AND p.quantite_stock <= 0
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL AND p.quantite_stock <= 0
              ORDER BY p.nom ASC`,
             [id_utilisateur]
         );
 
         const [stockBas] = await pool.execute(
-            `SELECT p.id_produit, p.nom AS produit_nom,
+            `SELECT p.id_produit, p.nom AS produit_nom, mdl.nom AS modele_nom,
                     p.quantite_stock, p.quantite_minimale,
                     u.nom AS unite_nom, u.symbole AS unite_symbole
              FROM produits p
              LEFT JOIN unites u ON p.id_unite = u.id_unite
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_stock > 0
                AND p.quantite_stock <= p.quantite_minimale
              ORDER BY p.quantite_stock ASC`,
@@ -232,12 +235,13 @@ class RapportStock {
         );
 
         const [surstock] = await pool.execute(
-            `SELECT p.id_produit, p.nom AS produit_nom,
+            `SELECT p.id_produit, p.nom AS produit_nom, mdl.nom AS modele_nom,
                     p.quantite_stock, p.quantite_maximale,
                     u.nom AS unite_nom, u.symbole AS unite_symbole
              FROM produits p
              LEFT JOIN unites u ON p.id_unite = u.id_unite
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
                AND p.quantite_maximale > 0
                AND p.quantite_stock >= p.quantite_maximale
              ORDER BY p.quantite_stock DESC`,
@@ -309,7 +313,7 @@ class RapportStock {
         const [rows] = await pool.execute(
             `SELECT
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 m.nom AS marque_nom,
                 c.nom AS categorie_nom,
                 p.quantite_stock,
@@ -318,7 +322,8 @@ class RapportStock {
              FROM produits p
              LEFT JOIN marques m ON p.id_marque = m.id_marque
              LEFT JOIN categories c ON p.id_categorie = c.id_categorie
-             WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE p.id_utilisateur = ? AND p.supprime_le IS NULL
              ORDER BY valeur_stock DESC
              LIMIT ${limitInt}`,
             [id_utilisateur]
@@ -327,6 +332,7 @@ class RapportStock {
         return rows.map(r => ({
             id_produit: r.id_produit,
             produit_nom: r.produit_nom,
+            modele_nom: r.modele_nom || null,
             marque_nom: r.marque_nom,
             categorie_nom: r.categorie_nom,
             quantite_stock: parseFloat(r.quantite_stock) || 0,
@@ -356,7 +362,7 @@ class RapportStock {
                 m.notes,
                 m.date_mouvement,
                 p.id_produit,
-                p.nom AS produit_nom,
+                p.nom AS produit_nom, mdl.nom AS modele_nom,
                 ma.nom AS marque_nom,
                 u.nom AS unite_nom,
                 u.symbole AS unite_symbole,
@@ -365,7 +371,8 @@ class RapportStock {
              LEFT JOIN produits p ON m.id_produit = p.id_produit
              LEFT JOIN marques ma ON p.id_marque = ma.id_marque
              LEFT JOIN unites u ON p.id_unite = u.id_unite
-             WHERE m.id_utilisateur = ?
+            LEFT JOIN modeles mdl ON mdl.id_modele = p.id_modele
+            WHERE m.id_utilisateur = ?
                AND DATE(m.date_mouvement) BETWEEN ? AND ?
              ORDER BY m.date_mouvement DESC`,
             [id_utilisateur, dateDebut, dateFin]
