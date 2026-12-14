@@ -89,9 +89,13 @@ class MouvementEntrepot {
         if (/^\d{4}-\d{2}-\d{2}$/.test(f.date_debut || '')) { where.push('m.date_mouvement >= ?'); params.push(`${f.date_debut} 00:00:00`); }
         if (/^\d{4}-\d{2}-\d{2}$/.test(f.date_fin || '')) { where.push('m.date_mouvement <= ?'); params.push(`${f.date_fin} 23:59:59`); }
         if (f.q && String(f.q).trim()) {
-            const like = `%${String(f.q).trim().replace(/[%_\\]/g, '\\$&')}%`;
-            where.push('(p.nom LIKE ? OR m.notes LIKE ? OR ma.nom LIKE ?)');
-            params.push(like, like, like);
+            // Chaque mot doit se trouver dans le nom, la marque, le modèle ou le détail (« yuxing cg125 »)
+            const mots = String(f.q).trim().split(/\s+/).filter(Boolean).slice(0, 6);
+            for (const mot of mots) {
+                const like = `%${mot.replace(/[%_\\]/g, '\\$&')}%`;
+                where.push('(p.nom LIKE ? OR m.notes LIKE ? OR ma.nom LIKE ? OR mo.nom LIKE ?)');
+                params.push(like, like, like, like);
+            }
         }
 
         const limit = Math.min(200, Math.max(1, parseInt(f.limit, 10) || 25));
@@ -224,21 +228,22 @@ class MouvementEntrepot {
 
         // Produits les plus sortis (30 j)
         const [topRows] = await pool.query(
-            `SELECT m.id_produit_entrepot AS id, p.nom, ma.nom AS marque_nom, u.nom AS unite_nom,
+            `SELECT m.id_produit_entrepot AS id, p.nom, ma.nom AS marque_nom, mo.nom AS modele_nom, u.nom AS unite_nom,
                     SUM(GREATEST(m.ancienne_quantite - m.nouvelle_quantite, 0)) AS total_sorti
                FROM mouvements_entrepot m
                JOIN produits_entrepot p ON p.id_produit_entrepot = m.id_produit_entrepot
                LEFT JOIN marques ma ON ma.id_marque = p.id_marque
+               LEFT JOIN modeles mo ON mo.id_modele = p.id_modele
                LEFT JOIN unites u ON u.id_unite = p.id_unite
               WHERE m.id_entrepot = ? AND m.date_mouvement >= DATE_SUB(NOW(), INTERVAL ? DAY)
-              GROUP BY m.id_produit_entrepot, p.nom, ma.nom, u.nom
+              GROUP BY m.id_produit_entrepot, p.nom, ma.nom, mo.nom, u.nom
              HAVING total_sorti > 0
               ORDER BY total_sorti DESC LIMIT 5`,
             [id_entrepot, jours]
         );
         const unitesTop = await this._unites(topRows.map((r) => r.id));
         const top_sorties = topRows.map((r) => ({
-            id: r.id, nom: r.nom, marque: r.marque_nom,
+            id: r.id, nom: r.nom, marque: r.marque_nom, modele: r.modele_nom,
             total_base: num(r.total_sorti),
             quantite: decomposer(unitesTop[r.id] || [], num(r.total_sorti), r.unite_nom || 'Unité'),
         }));
