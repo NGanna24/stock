@@ -21,6 +21,8 @@ import https from 'https';
 import { pool } from '../config/db.js';
 import Abonnement from '../models/Abonnement.js';
 import { tourAutomatique } from './notificationsAuto.js';
+import { verifierToutesArrivees } from './demandesProduits.js';
+import { demarrerRappels } from './rappels.js';
 
 const URL_EXPO = 'https://exp.host/--/api/v2/push/send';
 const INTERVALLE_MS = 10 * 60 * 1000;   // 10 minutes
@@ -432,6 +434,8 @@ export async function tourDeVerification(maintenant = new Date()) {
         }
         // Annonces programmées, fêtes, bonjour du matin, rappel de caisse
         try { await tourAutomatique(maintenant); } catch (e) { console.warn('⚠️ [Push] messages automatiques :', e.message); }
+        // Produits demandés par des clients et revenus en stock : le patron est prévenu
+        try { await verifierToutesArrivees(); } catch (e) { console.warn('⚠️ [Push] produits demandés :', e.message); }
         // Ménage : les anciennes clés « résumé », « abonnement », « matin »… ne servent plus
         await pool.query(
             `DELETE FROM push_envois
@@ -454,7 +458,9 @@ export function demarrerNotificationsPush() {
     if (minuterie || process.env.PUSH_DESACTIVE === '1') return;
     setTimeout(() => tourDeVerification(), 60 * 1000);
     minuterie = setInterval(() => tourDeVerification(), INTERVALLE_MS);
-    console.log(' [Push] Notifications push actives (vérification toutes les 10 min)');
+    // Rappels : vérifiés chaque minute, pour arriver à l'heure prévue
+    demarrerRappels();
+    console.log(' [Push] Notifications push actives (vérification toutes les 10 min, rappels chaque minute)');
 }
 
 export default { envoyer, envoyerAuPatron, garder, verifierStock, envoyerResume, verifierAbonnement, notifierVente, notifierRetourAValider, notifierDecisionRetour, demarrerNotificationsPush };

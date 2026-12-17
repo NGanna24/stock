@@ -73,6 +73,9 @@ import { plateformePublique, plateformeAdmin } from './routes/PlateformeRoutes.j
 import PermissionRoutes from './routes/PermissionRoutes.js';
 import { controleAcces } from './utils/permissions.js';
 import NotificationRoutes from './routes/NotificationRoutes.js';
+import DemandeProduitRoutes from './routes/DemandeProduitRoutes.js';
+import BrouillonCommandeRoutes from './routes/BrouillonCommandeRoutes.js';
+import RappelRoutes from './routes/RappelRoutes.js';
 import { demarrerNotificationsPush } from './Services/notificationsPush.js';
 import { demarrerEffacementAutomatique } from './Services/SuppressionCompte.js';
 import { limiterParAppareil } from './utils/securite.js';
@@ -173,6 +176,9 @@ app.use('/api/utilisateur', UtilisateurRoutes);
 app.use('/api/abonnement', AbonnementRoutes);
 // Notifications push de l'application téléphone (enregistrement des téléphones)
 app.use('/api/notifications', NotificationRoutes);
+app.use('/api/demandes-produits', DemandeProduitRoutes);
+app.use('/api/brouillons-commande', BrouillonCommandeRoutes);
+app.use('/api/rappels', RappelRoutes);
 app.use('/api/modes-paiement', ModePaiementRoutes);
 app.use('/api/emplacements-magasin', EmplacementRoutes);
 app.use('/api/comptes-fournisseurs', CompteFournisseurRoutes);

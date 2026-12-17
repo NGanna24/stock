@@ -10,6 +10,7 @@ import { numeroterAnciensRecus } from '../utils/recu.js';
 import normaliserTelephone from '../utils/telephone.js';
 import { prochainNumero, estDoublonNumero } from '../utils/numerotation.js';
 import { migrerNotifications } from './migrationsNotifications.js';
+import { migrerCommerce } from './migrationsCommerce.js';
 
 async function colonneExiste(conn, table, colonne) {
     const [r] = await conn.query(
@@ -586,6 +587,8 @@ export async function executerMigrations(pool) {
         await conn.query(TABLE_VENTES_ATTENTE);
         // Annonces de la console, calendrier des fêtes et préférences de notifications
         await migrerNotifications(conn);
+        // Outils du commerçant : produits demandés par les clients
+        await migrerCommerce(conn);
         // Statut des produits remis d'accord avec le stock (inventaires, sorties, retours
         // ne le mettaient pas à jour) : rupture à 0, disponible au-dessus
         {
