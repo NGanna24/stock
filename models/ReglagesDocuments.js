@@ -10,7 +10,7 @@ import { pool } from '../config/db.js';
 import { DOSSIER_IMAGES_DOCUMENTS } from '../middleware/uploadImageDocument.js';
 
 export const TYPES_DOCUMENTS = [
-    'facture', 'ticket', 'bon_commande', 'bon_transfert',
+    'facture', 'ticket', 'proforma', 'bon_commande', 'bon_transfert',
     'retour_fournisseur', 'retour_client', 'releve_client', 'rapport_caisse',
 ];
 // Documents dont le cachet dépend du paiement

@@ -1,6 +1,6 @@
 // utils/numerotation.js
 //
-// Numéros de documents (CV-202611-0004, FV-…, BC-…, REC-…, RT-…, INV-…).
+// Numéros de documents (CV-202611-0004, FV-…, BC-…, REC-…, RT-…, INV-…, PF-…).
 //
 // ⚠️ Ancienne méthode : COUNT(*) des documents du mois + 1.
 //    Dès qu'un document est supprimé, le compte baisse et le numéro suivant est DÉJÀ PRIS
@@ -19,6 +19,7 @@ const AUTORISES = {
     retours_fournisseurs: 'numero_retour',
     inventaires: 'reference',
     clients: 'code_client',
+    proformas: 'numero_proforma',
 };
 
 /** Préfixe du mois en cours : « CV-202611- » */

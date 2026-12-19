@@ -364,6 +364,7 @@ const VENTE = ['commandes-clients'];
 export const REGLES = [
     R('/api/commandes-vente', ['commandes-clients', 'clients', 'factures', 'retours-clients', 'caisse', 'recettes'], ['commandes-clients', 'factures', 'recettes']),
     R('/api/hors-ligne', VENTE),
+    R('/api/proformas', VENTE),
     R('/api/factures', ['factures', 'commandes-clients', 'clients', 'recettes', 'caisse', 'retours-clients'], ['factures', 'commandes-clients', 'recettes']),
     R('/api/paiements', ['paiements', 'factures', 'commandes-clients', 'recettes', 'caisse'], ['paiements', 'factures', 'commandes-clients', 'recettes']),
     R('/api/recettes', ['recettes', 'caisse', 'factures', 'commandes-clients'], ['recettes', 'factures', 'commandes-clients', 'caisse']),

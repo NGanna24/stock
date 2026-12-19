@@ -38,7 +38,9 @@ class CommandeVenteController {
 
             // Prix : sans le droit de le modifier, le prix du catalogue s'applique (réglé par le propriétaire)
             await permissionsDe(req);
-            const lignes = prixDuCatalogueSiInterdit(req, req.body.lignes);
+            // Proforma confirmée par le client (ProformaController.transformer) : prix annoncé gardé,
+            // il a déjà été contrôlé (droit de modifier le prix, baisse maximum) quand la proforma a été faite
+            const lignes = req.prixProforma ? req.body.lignes : prixDuCatalogueSiInterdit(req, req.body.lignes);
 
             // ========== 1. VALIDATIONS DE BASE ==========
             if (!date_commande) {
@@ -136,7 +138,7 @@ class CommandeVenteController {
                 date_echeance: date_echeance || null,
                 lignes,  // ✅ On transmet les lignes telles quelles (avec id_unite_vente, quantite_base, etc.)
                 // Baisse de prix maximum du rôle, et qui a fait la vente (trace)
-                remise_max: req.permissions?.remise_max ?? null,
+                remise_max: req.prixProforma ? null : (req.permissions?.remise_max ?? null),
                 vendeur: {
                     nom: req.user?.fullname || null,
                     id_employe: req.user?.type === 'employe' ? req.user.id_employe : null,
