@@ -418,7 +418,13 @@ export async function analyser(lignesBrutes, workspaceId, { mettreAJour = false,
     const aCarton = n.prix_vente_carton > 0 || n.prix_achat_carton > 0 || n.stock_cartons > 0;
     if (aCarton && pieces === 1) {
       // « 1 pièce par carton » (bidon de 20 L…) : ce n'est pas un carton, le produit se vend à l'unité
-      alertes.push('1 pièce par carton : pas de carton créé, le produit se vend à l\'unité.');
+      // Les « cartons » comptés sont alors des pièces : 7 cartons de 1 = 7 pièces
+      if (n.stock_cartons > 0) {
+        n.stock_pieces = (n.stock_pieces || 0) + Math.round(n.stock_cartons);
+        alertes.push(`1 pièce par carton : pas de carton créé, les ${Math.round(n.stock_cartons)} carton(s) sont comptés comme ${Math.round(n.stock_cartons)} pièce(s).`);
+      } else {
+        alertes.push('1 pièce par carton : pas de carton créé, le produit se vend à l\'unité.');
+      }
       pieces = null;
       n.prix_vente_carton = null;
       n.prix_achat_carton = null;

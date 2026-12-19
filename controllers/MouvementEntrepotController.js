@@ -123,11 +123,16 @@ class MouvementEntrepotController {
             );
             const ids = rows.map((r) => r.id_produit_entrepot);
             const [unites] = ids.length ? await pool.query(
-                `SELECT id_produit_entrepot, nom, quantite_base FROM unites_vente_entrepot
+                `SELECT id_produit_entrepot, nom, quantite_base, prix_achat, prix_vente FROM unites_vente_entrepot
                   WHERE id_produit_entrepot IN (?) AND actif = 1 AND quantite_base > 1
                   ORDER BY quantite_base DESC`, [ids]) : [[]];
             const uParP = new Map();
-            unites.forEach((u) => { if (!uParP.has(u.id_produit_entrepot)) uParP.set(u.id_produit_entrepot, u); });
+            // Le carton : l'unité « Carton », sinon le plus grand conditionnement (liste triée du plus grand au plus petit)
+            const estCarton = (u) => String(u.nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() === 'carton';
+            unites.forEach((u) => {
+                const deja = uParP.get(u.id_produit_entrepot);
+                if (!deja || (estCarton(u) && !estCarton(deja))) uParP.set(u.id_produit_entrepot, u);
+            });
 
             const wb = new ExcelJS.Workbook();
             wb.creator = 'Miyo';
@@ -137,14 +142,15 @@ class MouvementEntrepotController {
                 { key: 'marque', width: 14 }, { key: 'modele', width: 14 }, { key: 'emplacement', width: 26 },
                 { key: 'stock', width: 12 }, { key: 'unite', width: 10 }, { key: 'detail', width: 22 },
                 { key: 'min', width: 10 }, { key: 'max', width: 10 }, { key: 'pa', width: 13 }, { key: 'pv', width: 13 },
-                { key: 'valeur', width: 15 },
+                { key: 'valeur', width: 15 }, { key: 'pcs', width: 11 }, { key: 'pac', width: 15 }, { key: 'pvc', width: 15 },
             ];
-            ws.mergeCells('A1:N1');
+            ws.mergeCells('A1:Q1');
             ws.getCell('A1').value = `Stock de l'entrepôt ${ent?.nom || ''}${ent?.ville ? ` (${ent.ville})` : ''} au ${new Date().toLocaleDateString('fr-FR')}`;
             ws.getCell('A1').font = { bold: true, size: 14 };
             const entete = ws.getRow(3);
             entete.values = ['N°', 'Produit', 'Catégorie', 'Marque', 'Modèle', 'Emplacement', 'Stock', 'Unité',
-                'Soit', 'Minimum', 'Maximum', "Prix d'achat", 'Prix de vente', "Valeur (prix d'achat)"];
+                'Soit', 'Minimum', 'Maximum', "Prix d'achat", 'Prix de vente', "Valeur (prix d'achat)",
+                'Pièces dans 1 carton', "Prix d'achat d'un carton", "Prix de vente d'un carton"];
             entete.font = { bold: true, color: { argb: 'FFFFFFFF' } };
             entete.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC2410C' } }; });
             let total = 0;
@@ -166,11 +172,14 @@ class MouvementEntrepotController {
                     stock, unite: r.unite || '', detail: soit,
                     min: parseFloat(r.quantite_minimale) || 0, max: parseFloat(r.quantite_maximale) || 0,
                     pa: Math.round(parseFloat(r.prix_achat) || 0), pv: Math.round(parseFloat(r.prix_vente) || 0), valeur,
+                    pcs: u ? Math.round(parseFloat(u.quantite_base) || 0) : null,
+                    pac: u && parseFloat(u.prix_achat) > 0 ? Math.round(parseFloat(u.prix_achat)) : null,
+                    pvc: u && parseFloat(u.prix_vente) > 0 ? Math.round(parseFloat(u.prix_vente)) : null,
                 });
             });
             const tot = ws.addRow({ nom: 'Total', valeur: total });
             tot.font = { bold: true };
-            ['pa', 'pv', 'valeur'].forEach((k) => { ws.getColumn(k).numFmt = '#,##0 "FCFA"'; });
+            ['pa', 'pv', 'valeur', 'pac', 'pvc'].forEach((k) => { ws.getColumn(k).numFmt = '#,##0 "FCFA"'; });
 
             const buffer = await wb.xlsx.writeBuffer();
             const nomFichier = `stock-${String(ent?.nom || 'entrepot').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase()}.xlsx`;
