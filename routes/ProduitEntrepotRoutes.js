@@ -102,6 +102,14 @@ router.delete(
     UniteVenteEntrepotController.delete
 );
 
+// ==================== RANGER PLUSIEURS PRODUITS ====================
+
+router.patch(
+    '/entrepots/:id_entrepot/produits/emplacement',
+    authenticateToken,
+    ProduitEntrepotController.rangerProduits
+);
+
 // ==================== STOCK (PATCH rapide) ====================
 
 router.patch(

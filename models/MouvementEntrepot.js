@@ -86,6 +86,18 @@ class MouvementEntrepot {
         else if (f.type && TYPES[f.type]) { where.push('m.type_mouvement = ?'); params.push(f.type); }
 
         if (f.id_produit_entrepot) { where.push('m.id_produit_entrepot = ?'); params.push(Number(f.id_produit_entrepot)); }
+        // Plusieurs choix possibles, séparés par des virgules
+        const liste = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 50);
+        const auteurs = liste(f.auteur).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+        if (auteurs.length) { where.push('m.id_utilisateur IN (?)'); params.push(auteurs); }
+        const zones = liste(f.zone);
+        if (zones.length) {
+            const nommees = zones.filter((z) => z !== '__sans__');
+            const conds = [];
+            if (nommees.length) { conds.push('TRIM(p.emplacement) IN (?)'); params.push(nommees); }
+            if (zones.includes('__sans__')) conds.push("(p.emplacement IS NULL OR TRIM(p.emplacement) = '')");
+            where.push(`(${conds.join(' OR ')})`);
+        }
         if (/^\d{4}-\d{2}-\d{2}$/.test(f.date_debut || '')) { where.push('m.date_mouvement >= ?'); params.push(`${f.date_debut} 00:00:00`); }
         if (/^\d{4}-\d{2}-\d{2}$/.test(f.date_fin || '')) { where.push('m.date_mouvement <= ?'); params.push(`${f.date_fin} 23:59:59`); }
         if (f.q && String(f.q).trim()) {
@@ -158,7 +170,31 @@ class MouvementEntrepot {
             };
         });
 
+        // Choix des filtres (sur tout l'entrepôt, sans tenir compte des filtres en cours)
+        const [optAuteurs] = await pool.query(
+            `SELECT m.id_utilisateur AS id, COALESCE(us.fullname, 'Inconnu') AS nom, COUNT(*) AS n
+               FROM mouvements_entrepot m
+               LEFT JOIN utilisateurs us ON us.id_utilisateur = m.id_utilisateur
+              WHERE m.id_entrepot = ?
+              GROUP BY m.id_utilisateur, us.fullname
+              ORDER BY nom`,
+            [id_entrepot]
+        );
+        const [optZones] = await pool.query(
+            `SELECT NULLIF(TRIM(p.emplacement), '') AS zone, COUNT(*) AS n
+               FROM mouvements_entrepot m
+               JOIN produits_entrepot p ON p.id_produit_entrepot = m.id_produit_entrepot
+              WHERE m.id_entrepot = ?
+              GROUP BY NULLIF(TRIM(p.emplacement), '')
+              ORDER BY zone IS NULL, zone`,
+            [id_entrepot]
+        );
+
         return {
+            options: {
+                auteurs: optAuteurs.map((o) => ({ id: o.id, nom: o.nom, n: Number(o.n) || 0 })),
+                zones: optZones.map((o) => ({ zone: o.zone, n: Number(o.n) || 0 })),
+            },
             mouvements,
             pagination: { page, limit, total: Number(tot.total) || 0, pages: Math.max(1, Math.ceil((Number(tot.total) || 0) / limit)) },
             totaux: {

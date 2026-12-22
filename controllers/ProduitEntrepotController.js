@@ -6,6 +6,7 @@ import ProduitEntrepot from '../models/ProduitEntrepot.js';
 import Entrepot from '../models/Entrepot.js';
 import CommandeAchat from '../models/CommandeAchat.js';
 import EmplacementMagasin from '../models/EmplacementMagasin.js';
+import { pool } from '../config/db.js';
 
 class ProduitEntrepotController {
 
@@ -286,6 +287,44 @@ class ProduitEntrepotController {
             });
         } catch (error) {
             ProduitEntrepotController._sendError(res, error, "Erreur lors de la mise à jour du produit");
+        }
+    }
+
+    /* ============================================================
+       RANGER plusieurs produits au même emplacement (ou les retirer : id_emplacement vide)
+       PATCH /entrepots/:id_entrepot/produits/emplacement   { ids: [], id_emplacement }
+       ============================================================ */
+    static async rangerProduits(req, res) {
+        try {
+            const id_entrepot = ProduitEntrepotController._parseId(req.params.id_entrepot, "Entrepôt");
+            const id_utilisateur = req.workspaceId;
+            await ProduitEntrepotController._checkAccess(id_entrepot, id_utilisateur);
+
+            const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : [])
+                .map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 1000);
+            if (!ids.length) {
+                return res.status(400).json({ success: false, message: "Choisissez au moins un produit" });
+            }
+            const id_emplacement = await EmplacementMagasin.verifierPourProduit(id_utilisateur, req.body?.id_emplacement, id_entrepot);
+
+            const [r] = await pool.query(
+                `UPDATE produits_entrepot
+                    SET id_emplacement = ?${id_emplacement ? '' : ', emplacement = NULL, rayon = NULL, etagere = NULL'}
+                  WHERE id_entrepot = ? AND actif = 1 AND id_produit_entrepot IN (?)`,
+                [id_emplacement, id_entrepot, ids]
+            );
+            if (id_emplacement) await EmplacementMagasin.synchroniser(id_utilisateur, id_entrepot);
+
+            const n = r.affectedRows || 0;
+            res.json({
+                success: true,
+                message: id_emplacement
+                    ? `${n} produit${n > 1 ? 's' : ''} rangé${n > 1 ? 's' : ''}`
+                    : `${n} produit${n > 1 ? 's' : ''} retiré${n > 1 ? 's' : ''} de leur emplacement`,
+                data: { modifies: n },
+            });
+        } catch (error) {
+            ProduitEntrepotController._sendError(res, error, "Erreur lors du rangement des produits");
         }
     }
 
