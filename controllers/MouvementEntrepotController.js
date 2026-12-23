@@ -108,6 +108,14 @@ class MouvementEntrepotController {
             const id_entrepot = MouvementEntrepotController._id(req.params.id_entrepot);
             await MouvementEntrepotController._checkAccess(id_entrepot, req.workspaceId);
             const [[ent]] = await pool.query('SELECT nom, ville FROM entrepots WHERE id_entrepot = ?', [id_entrepot]);
+            // Export filtré : ?ids=1,2,3 (les produits affichés après les filtres) et ?filtre=texte lisible
+            const idsFiltre = req.query.ids !== undefined
+                ? [...new Set(String(req.query.ids).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 5000)
+                : null;
+            if (idsFiltre && !idsFiltre.length) {
+                return res.status(400).json({ success: false, message: 'Aucun produit à exporter avec ces filtres' });
+            }
+            const filtreTexte = String(req.query.filtre || '').slice(0, 300);
             const [rows] = await pool.query(
                 `SELECT p.id_produit_entrepot, p.nom, c.nom AS categorie, ma.nom AS marque, mo.nom AS modele,
                         p.emplacement, p.rayon, p.etagere, u.nom AS unite, p.quantite_stock,
@@ -117,9 +125,9 @@ class MouvementEntrepotController {
                    LEFT JOIN marques ma ON ma.id_marque = p.id_marque
                    LEFT JOIN modeles mo ON mo.id_modele = p.id_modele
                    LEFT JOIN unites u ON u.id_unite = p.id_unite
-                  WHERE p.id_entrepot = ? AND p.actif = 1
+                  WHERE p.id_entrepot = ? AND p.actif = 1${idsFiltre ? ' AND p.id_produit_entrepot IN (?)' : ''}
                   ORDER BY COALESCE(NULLIF(p.emplacement, ''), 'zzz'), p.rayon, p.etagere, p.nom`,
-                [id_entrepot]
+                idsFiltre ? [id_entrepot, idsFiltre] : [id_entrepot]
             );
             const ids = rows.map((r) => r.id_produit_entrepot);
             const [unites] = ids.length ? await pool.query(
@@ -147,6 +155,11 @@ class MouvementEntrepotController {
             ws.mergeCells('A1:Q1');
             ws.getCell('A1').value = `Stock de l'entrepôt ${ent?.nom || ''}${ent?.ville ? ` (${ent.ville})` : ''} au ${new Date().toLocaleDateString('fr-FR')}`;
             ws.getCell('A1').font = { bold: true, size: 14 };
+            if (idsFiltre) {
+                ws.mergeCells('A2:Q2');
+                ws.getCell('A2').value = `Filtres : ${filtreTexte || 'sélection'} · ${rows.length} produit${rows.length > 1 ? 's' : ''}`;
+                ws.getCell('A2').font = { italic: true, color: { argb: 'FF555555' } };
+            }
             const entete = ws.getRow(3);
             entete.values = ['N°', 'Produit', 'Catégorie', 'Marque', 'Modèle', 'Emplacement', 'Stock', 'Unité',
                 'Soit', 'Minimum', 'Maximum', "Prix d'achat", 'Prix de vente', "Valeur (prix d'achat)",
